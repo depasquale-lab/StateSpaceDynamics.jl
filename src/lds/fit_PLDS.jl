@@ -49,7 +49,9 @@ single trial.
 """
 function joint_loglikelihood(
     x::AbstractMatrix{U}, plds::LinearDynamicalSystem{T,S,O}, y::AbstractMatrix{T}
-) where {U<:Real,T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {
+    U<:Real,T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}
+}
 
     # Result type and setup
     R = promote_type(T, U)
@@ -105,7 +107,7 @@ function _loglikelihood_ws(
     lds::LinearDynamicalSystem{T,S,O},
     y::AbstractMatrix{T},
     ws::SmoothWorkspace{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     tsteps = size(y, 2)
 
     C = lds.obs_model.C
@@ -162,7 +164,7 @@ function joint_loglikelihood!(
     lds::LinearDynamicalSystem{T,S,O},
     x::AbstractMatrix{T},
     y::AbstractMatrix{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     tsteps = size(y, 2)
     @assert length(ll) == tsteps
 
@@ -223,7 +225,7 @@ function joint_loglikelihood(
     x::AbstractVector{<:AbstractMatrix{<:Real}},
     plds::LinearDynamicalSystem{T,S,O},
     y::AbstractVector{<:AbstractMatrix{T}},
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     ntrials = length(y)
     chunks = collect(partition(1:ntrials, max(1, cld(ntrials, Threads.nthreads()))))
     tasks = map(chunks) do chunk
@@ -250,7 +252,7 @@ trajectory `x`, or the ELBO returned by `fit!` as a lower bound on `log p(y)`.
 """
 function loglikelihood(
     plds::LinearDynamicalSystem{T,S,O}, y
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     return error(
         "marginal loglikelihood is not implemented for the Poisson LDS (the marginal " *
         "log p(y) is intractable). Use joint_loglikelihood(x, plds, y) for the " *
@@ -270,7 +272,7 @@ function Gradient!(
     lds::LinearDynamicalSystem{T,S,O},
     y::AbstractMatrix{T},
     x::AbstractMatrix{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     tsteps = size(y, 2)
     grad = view(ws.grad_buf, :, 1:tsteps)
     _compute_gradient_poisson!(grad, ws, lds, y, x)
@@ -289,7 +291,7 @@ function Hessian!(
     y::AbstractMatrix{T},
     x::AbstractMatrix{T},
     w::Union{Nothing,AbstractVector{T}}=nothing,
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     if w === nothing
         w = ones(T, size(y, 2))
     end
@@ -529,7 +531,7 @@ function mstep!(
     tfs::TrialFilterSmooth{T},
     y::AbstractVector{<:AbstractMatrix{T}},
     sws_pool::Vector{SmoothWorkspace{T}},
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     sws = sws_pool[1]
     update_initial_state_mean!(plds, suf)
     update_initial_state_covariance!(plds, suf, sws)
@@ -558,7 +560,7 @@ function elbo!(
     tfs::TrialFilterSmooth{T},
     y::AbstractVector{<:AbstractMatrix{T}},
     sws_pool::Vector{SmoothWorkspace{T}},
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     ntrials = length(y)
 
     total_entropy = zero(T)
@@ -593,13 +595,12 @@ function elbo!(
     end
     Q_obs_total = sum(partial)
 
-    prior_term = zero(T)
-    if plds.state_model.Q_prior !== nothing
-        prior_term += iw_logprior_term(plds.state_model.Q, plds.state_model.Q_prior)
-    end
-    if plds.state_model.P0_prior !== nothing
-        prior_term += iw_logprior_term(plds.state_model.P0, plds.state_model.P0_prior)
-    end
+    # State-side priors dispatch on the state-model type, exactly as in the Gaussian
+    # path — an unconstrained `GaussianStateModel` contributes IW terms on (Q, P0) plus
+    # an MN term on [A b B], while the structured models contribute VM/IG terms on their
+    # own scalar parameters. Reading `state_model.Q_prior` directly here would throw a
+    # `FieldError` for any state model that does not declare that field.
+    prior_term = _state_logprior(plds, suf, sws_pool[1])
 
     # MN log-prior on [C d]. No row covariance Σ for Poisson, so this is the
     # plain quadratic kernel `-½ tr((W - M₀) Λ (W - M₀)')` (matches the
@@ -628,7 +629,7 @@ and computes the x-dependent Poisson observation term per-timestep.
 """
 function _fill_hessian_blocks_poisson!(
     ws::SmoothWorkspace{T}, lds::LinearDynamicalSystem{T,S,O}, x::AbstractMatrix{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     tsteps = size(x, 2)
     btd = ws.btd
     C = lds.obs_model.C
@@ -695,7 +696,7 @@ function _compute_gradient_poisson!(
     lds::LinearDynamicalSystem{T,S,O},
     y::AbstractMatrix{T},
     x::AbstractMatrix{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     A = lds.state_model.A
     b = lds.state_model.b
     C = lds.obs_model.C
@@ -795,7 +796,7 @@ function smooth!(
     sws::SmoothWorkspace{T};
     max_iter::Int=20,
     tol::T=T(1e-6),
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     tsteps, D = size(y, 2), lds.latent_dim
     n_active = D * tsteps
     btd = sws.btd
@@ -898,7 +899,7 @@ function smooth!(
     sws_pool::Vector{SmoothWorkspace{T}};
     max_iter::Int=20,
     tol::T=T(1e-6),
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     ntrials = length(y)
 
     if ntrials == 1
@@ -935,7 +936,7 @@ function smooth!(
     y::AbstractVector{<:AbstractMatrix{T}};
     max_iter::Int=20,
     tol::T=T(1e-6),
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     T_max = maximum(size(yt, 2) for yt in y)
     npool = Threads.maxthreadid()
     sws_pool = [SmoothWorkspace(T, lds.latent_dim, lds.obs_dim, T_max) for _ in 1:npool]
@@ -962,7 +963,7 @@ function estep!(
     sws_pool::Vector{SmoothWorkspace{T}};
     max_iter::Int=20,
     tol::T=T(1e-6),
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
 
     # smooth each trial
     smooth!(lds, tfs, y, sws_pool; max_iter=max_iter, tol=tol)
@@ -1000,7 +1001,7 @@ function fit!(
     progress=true,
     newton_max_iter::Int=20,
     newton_tol::Float64=1e-6,
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     obs_dim = plds.obs_dim
     latent_dim = plds.latent_dim
     tsteps_per_trial = [size(yt, 2) for yt in y]
@@ -1074,6 +1075,6 @@ end
 
 function fit!(
     plds::LinearDynamicalSystem{T,S,O}, y::AbstractMatrix{T}; kwargs...
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     return fit!(plds, [y]; kwargs...)
 end

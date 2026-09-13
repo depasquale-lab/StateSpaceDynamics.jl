@@ -33,8 +33,8 @@ include("stats/priors.jl")
 # Model definitions + inference-state containers.
 include("lds/types.jl")                             # abstract types, Data, model structs, SLDS
 include("lds/workspaces.jl")                        # FilterSmooth / SufficientStatistics / workspaces
-include("utils/show.jl")
 include("utils/validation.jl")
+include("utils/show.jl")
 
 # Shared latent inference machinery.
 # kalman.jl is retained for the Kalman filter + marginal likelihood (and future
@@ -56,6 +56,19 @@ include("lds/fit_LDS.jl")
 include("lds/fit_PLDS.jl")
 include("lds/fit_SLDS.jl")
 
+# Structured latent-state models ported from the Python `somata` package: constrained
+# special cases of GaussianStateModel that reuse all of the inference machinery above
+# and override only the A/Q/x0/P0 M-steps. Must come after continuous_latents.jl,
+# because the submodule `import`s the `update_*!` and `_state_logprior` functions it
+# adds methods to, and those are defined there.
+#
+# Note the absence of `using .Somata`: the submodule is opt-in, so only its module name
+# is exported below and none of its contents. That keeps `using StateSpaceDynamics` from
+# shadowing common names (`ncomps`, `hz_to_rad`, `theoretical_spectrum`, ...) for users
+# who never touch these models. Reach them with `using StateSpaceDynamics.Somata`, or
+# qualified as `Somata.OscillatorStateModel`.
+include("somata/Somata.jl")
+
 # Errors/Exceptions/Validations
 export validate_SLDS, validate_LDS, validate_probvec
 export DimensionMismatchError, NotPositiveDefiniteError, NotSymmetricError
@@ -63,10 +76,13 @@ export InvalidProbabilityVectorError, NumericalStabilityError
 
 # Models and Types
 export ProbabilisticPCA, SLDS, LinearDynamicalSystem, Data
-export AbstractStateModel, AbstractObservationModel
+export AbstractStateModel, AbstractObservationModel, AbstractLinearGaussianStateModel
 export GaussianStateModel, GaussianObservationModel, PoissonObservationModel
-export IWPrior, MNPrior
+export IWPrior, MNPrior, IGPrior, VMPrior
 export CovUpdateCache
+
+# Opt-in submodule — module name only, no contents (see the include above)
+export Somata
 
 # Utilities
 export block_tridgm

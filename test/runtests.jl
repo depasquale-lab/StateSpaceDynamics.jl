@@ -15,6 +15,9 @@ using Random
 using StableRNGs
 using StateSpaceDynamics
 const SSD = StateSpaceDynamics
+# The `Somata` submodule is opt-in — `using StateSpaceDynamics` does not export its
+# symbols. This is exactly the line a user writes to reach the oscillator / AR models.
+using StateSpaceDynamics.Somata
 using SparseArrays
 using StatsFuns
 using SpecialFunctions
@@ -217,6 +220,130 @@ using SSDTest
                 test_EM_matlab()
                 test_poisson_map_step_improves_Q()
                 test_poisson_gradient_shape_and_finiteness()
+            end
+        end
+    end
+
+    # Structured state models ported from somata (oscillators, AR(p))
+    @testset verbose = true "Somata" begin
+        @testset verbose = true "Oscillator" begin
+            include("Somata/Oscillator.jl")
+
+            @testset "Construction" begin
+                test_osc_construction_from_omega()
+                test_osc_construction_from_hz()
+                test_osc_construction_validation()
+                test_osc_rotation_helpers()
+                test_osc_lds_wrapper()
+                test_osc_to_gaussian_state_model()
+            end
+
+            @testset "M-step" begin
+                test_osc_mstep_matches_numerical_optimum()
+                test_osc_mstep_preserves_structure()
+                test_osc_fit_bool_gating()
+            end
+
+            @testset "EM Algorithm" begin
+                test_osc_em_recovers_parameters()
+                test_osc_em_multi_component_multi_trial()
+                test_osc_em_recovers_P0()
+                test_osc_constrained_elbo_below_unconstrained()
+            end
+
+            @testset "Priors" begin
+                test_osc_vm_prior_pulls_frequency()
+                test_osc_ig_prior_shrinks_variance()
+                test_osc_per_component_priors()
+                test_osc_prior_expansion()
+                test_osc_prior_helpers()
+            end
+
+            @testset "Theoretical Spectra" begin
+                test_osc_theoretical_spectrum()
+                test_osc_theoretical_phase()
+                test_osc_spectral_coeff_degenerate_cases()
+            end
+
+            @testset "Pretty Printing" begin
+                test_osc_show()
+            end
+        end
+
+        @testset verbose = true "AutoRegressive" begin
+            include("Somata/AutoRegressive.jl")
+
+            @testset "Construction" begin
+                test_ar_construction_single()
+                test_ar_construction_scalar_coeff()
+                test_ar_construction_multi_component()
+                test_ar_construction_validation()
+                test_ar_lds_wrapper()
+                test_ar_to_gaussian_state_model()
+            end
+
+            @testset "M-step" begin
+                test_ar_mstep_matches_numerical_optimum()
+                test_ar_mstep_preserves_structure()
+                test_ar_fit_bool_gating()
+            end
+
+            @testset "EM Algorithm" begin
+                test_ar_em_recovers_parameters()
+                test_ar_em_ar1()
+                test_ar_em_mixed_orders()
+                test_ar_q_floor_does_not_perturb_fit()
+                test_ar_constrained_elbo_below_unconstrained()
+            end
+
+            @testset "Priors" begin
+                test_ar_ig_prior_shrinks_variance()
+                test_ar_per_component_priors()
+            end
+
+            @testset "Pretty Printing" begin
+                test_ar_show()
+            end
+        end
+
+        @testset verbose = true "Integration" begin
+            include("Somata/Integration.jl")
+
+            @testset "Switching (SLDS)" begin
+                test_slds_osc_construction()
+                test_slds_osc_sampling()
+                test_slds_osc_fit()
+                test_slds_osc_fit_with_priors()
+                test_slds_ar_fit()
+                test_slds_regimes_must_share_state_model_type()
+            end
+
+            @testset "Poisson observations" begin
+                test_poisson_obs_with_oscillator_latent()
+                test_poisson_obs_with_ar_latent()
+                test_poisson_obs_state_prior_contributes()
+            end
+
+            @testset "Marginal log-likelihood" begin
+                test_structured_loglikelihood_matches_gaussian_equivalent()
+                test_structured_converged_elbo_equals_marginal_loglikelihood()
+                test_structured_loglikelihood_increases_over_em()
+                test_structured_loglikelihood_shapes_and_aliases()
+            end
+
+            @testset "Smoother and workspaces" begin
+                test_structured_smooth()
+                test_structured_ragged_multitrial()
+                test_kalman_workspace_constructible_for_structured()
+                test_state_prior_accessors()
+            end
+
+            @testset "Type preservation" begin
+                test_structured_type_preservation()
+            end
+
+            @testset "Unsupported inputs" begin
+                test_structured_inputs_refused()
             end
         end
     end

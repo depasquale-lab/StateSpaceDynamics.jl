@@ -7,6 +7,12 @@ Currently:
                  ([A B], [C D], ...). Pair with an `IWPrior` on the same
                  regression to obtain the full MNIW conjugate prior on
                  (W, Σ).
+  * `IGPrior`  — inverse-gamma prior on a *scalar* variance. Used by the
+                 structured state models, whose noise covariance is
+                 parameterized by one variance per component rather than by a
+                 full matrix (so `IWPrior` does not apply).
+  * `VMPrior`  — von Mises prior on a *scalar* angle. Used for the rotation
+                 frequency of an `OscillatorStateModel`.
 
 Each prior ships with a small `*_map` helper that returns the closed-form
 MAP update so M-steps stay one-liner-clean.
@@ -131,3 +137,171 @@ ELBO can decrease under strong shrinkage — see git log for the fix context.
 end
 
 @inline mn_logprior_term(W::AbstractMatrix, ::AbstractMatrix, ::Nothing) = zero(eltype(W))
+
+#=============================================================================
+Scalar priors for the structured state models.
+
+`OscillatorStateModel` and `AutoRegressiveStateModel` parameterize their process
+noise by a single variance per component, so the matrix-valued `IWPrior` does not
+apply; `IGPrior` is its scalar analogue. `VMPrior` is a circular prior for the
+oscillator rotation frequency, which lives on the circle rather than the line.
+
+Both follow somata's parameterization (see `somata/basic_models/osc.py`), where the
+prior is specified by its *mode* plus a strength that scales with the data length so
+that the prior's influence stays fixed relative to the likelihood as `T` grows.
+=============================================================================#
+
+"""
+    IGPrior{T<:Real}
+
+Inverse-gamma prior on a scalar variance `σ² ~ IG(α, β)`, with density
+`p(σ²) ∝ (σ²)^{-(α+1)} exp(-β/σ²)`.
+
+Rather than `(α, β)` directly, the prior is specified the way somata does — by the
+*mode* you want to shrink toward plus a strength hyperparameter:
+
+# Fields
+- `mode::T`: prior mode for `σ²` (must be `> 0`). Typically the initial value of the
+    parameter, which shrinks the estimate toward its starting point.
+- `hyperparameter::T = 0.1`: prior strength. The effective shape is
+    `α = n·hyperparameter/2` for effective sample size `n`, so the prior contributes
+    roughly `hyperparameter` times the weight of the data. `0.1` matches somata's
+    default; larger values pin `σ²` harder to `mode`.
+
+# Notes
+- Because `α` scales with `n`, the prior does *not* wash out as `T → ∞`. This is
+    deliberate: it regularizes long recordings where the likelihood alone can drive a
+    component's variance to zero.
+- See [`ig_map`](@ref) for the closed-form MAP update and [`ig_logprior_term`](@ref)
+    for the ELBO contribution.
+"""
+struct IGPrior{T<:Real}
+    mode::T
+    hyperparameter::T
+end
+
+function IGPrior(; mode::Real, hyperparameter::Real=oftype(float(mode), 0.1))
+    mode > 0 || throw(ArgumentError("IGPrior `mode` must be positive, got $mode"))
+    hyperparameter >= 0 || throw(
+        ArgumentError("IGPrior `hyperparameter` must be non-negative, got $hyperparameter"),
+    )
+    return IGPrior(promote(float(mode), float(hyperparameter))...)
+end
+
+"""
+    ig_map(prior::IGPrior, ss, n) -> T
+
+MAP estimate (posterior mode) of a scalar variance under an [`IGPrior`](@ref), given
+the residual sum of squares `ss = Σ E[(x - μ)²]` and the effective sample size `n`.
+
+Converts `(mode, hyperparameter)` into `(α, β)` as
+`α = n·hyperparameter/2` and `β = mode·(α + 1)` — the latter is exactly the `β` that
+places the prior's mode at `mode` — then returns the posterior mode
+
+```math
+σ² = (β + ss/2) / (α + n/2 + 1)
+```
+
+!!! note "This does not reduce to the MLE at `hyperparameter = 0`"
+    Setting `hyperparameter = 0` gives `α = 0` but `β = mode`, leaving the weak residual
+    prior `σ² = (mode + ss/2)/(n/2 + 1)` rather than the MLE `ss/n`. This is somata's
+    parameterization, kept as-is for comparability.
+
+    The large-sample behaviour is the useful characterization. Writing `s = ss/n` for the
+    per-sample residual variance (so `ss` grows with `n`, as a sum of squares does), the
+    update tends to the blend
+
+        σ² → (mode·hyperparameter + s) / (1 + hyperparameter)   as n → ∞
+
+    which recovers the MLE `s` only as `hyperparameter → 0`. To get the exact MLE, leave
+    the prior unset (`nothing`) rather than setting `hyperparameter = 0`.
+"""
+@inline function ig_map(prior::IGPrior{T}, ss::T, n::T) where {T<:Real}
+    α = n * prior.hyperparameter / T(2)
+    β = prior.mode * (α + one(T))
+    return (β + ss / T(2)) / (α + n / T(2) + one(T))
+end
+
+"""
+    ig_logprior_term(σ², prior::IGPrior, n) -> T
+
+`σ²`-dependent part of the inverse-gamma log prior, dropping the normalizing
+constant (which does not depend on the estimate):
+
+```math
+-(α + 1)·log(σ²) - β/σ²
+```
+
+with `(α, β)` derived from the prior's `mode` and `hyperparameter` exactly as in
+[`ig_map`](@ref), so that the term the ELBO reports is the one the M-step maximizes.
+`n` is the same effective sample size passed to `ig_map`.
+"""
+@inline function ig_logprior_term(σ²::T, prior::IGPrior{T}, n::T) where {T<:Real}
+    α = n * prior.hyperparameter / T(2)
+    β = prior.mode * (α + one(T))
+    return -(α + one(T)) * log(σ²) - β / σ²
+end
+
+"""
+    VMPrior{T<:Real}
+
+Von Mises (circular normal) prior on a scalar angle `ω ~ VM(μ, κ)`, with density
+`p(ω) ∝ exp(κ·cos(ω - μ))`.
+
+# Fields
+- `μ::T`: prior mean angle in **radians per sample**, matching the `ω` convention of
+    [`OscillatorStateModel`](@ref). Use `hz_to_rad(f, fs)` to convert from hertz.
+- `κ::T`: concentration. `κ = 0` is uniform on the circle; large `κ` pins `ω` to `μ`.
+    somata's default is `1e4`, which is a fairly tight prior — appropriate when the
+    frequency band of interest is known a priori.
+
+# Notes
+- Conjugate for the oscillator's frequency update: the MAP `ω` stays a single `atan`
+    call, just with the prior's resultant vector added to the data's. See
+    [`vm_map_angle`](@ref).
+- The *effective* concentration in the M-step is `κ·a/σ²` — the prior competes against
+  the likelihood on a scale set by the current damping and noise, as in somata.
+"""
+struct VMPrior{T<:Real}
+    μ::T
+    κ::T
+end
+
+function VMPrior(; μ::Real, κ::Real=1e4)
+    κ >= 0 || throw(ArgumentError("VMPrior concentration `κ` must be non-negative, got $κ"))
+    return VMPrior(promote(float(μ), float(κ))...)
+end
+
+"""
+    vm_map_angle(prior::VMPrior, sin_ss, cos_ss) -> T
+
+MAP angle under a [`VMPrior`](@ref). `sin_ss` and `cos_ss` are the data's sufficient
+statistics for the sine and cosine components (for the oscillator these are `rt(B)` and
+`tr(B)`; see [`OscillatorStateModel`](@ref)).
+
+Adding the prior amounts to adding its resultant vector `κ·(cos μ, sin μ)` to the
+data's `(cos_ss, sin_ss)` before taking the angle:
+
+```math
+ω = atan(sin_ss + κ·sin μ,  cos_ss + κ·cos μ)
+```
+
+Falls back to the MLE `atan(sin_ss, cos_ss)` when `prior === nothing`.
+"""
+@inline function vm_map_angle(prior::VMPrior{T}, sin_ss::T, cos_ss::T) where {T<:Real}
+    return atan(sin_ss + prior.κ * sin(prior.μ), cos_ss + prior.κ * cos(prior.μ))
+end
+
+@inline function vm_map_angle(::Nothing, sin_ss::T, cos_ss::T) where {T<:Real}
+    return atan(sin_ss, cos_ss)
+end
+
+"""
+    vm_logprior_term(ω, prior::VMPrior) -> T
+
+`ω`-dependent part of the von Mises log prior, `κ·cos(ω - μ)`, dropping the
+`log(2π I₀(κ))` normalizer that does not depend on `ω`.
+"""
+@inline function vm_logprior_term(ω::T, prior::VMPrior{T}) where {T<:Real}
+    return prior.κ * cos(ω - prior.μ)
+end

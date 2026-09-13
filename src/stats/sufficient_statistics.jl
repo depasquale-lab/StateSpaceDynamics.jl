@@ -66,7 +66,7 @@ function _td_init_const_blocks!(
     y::AbstractVector{<:AbstractMatrix{T}},
     ux_seq::AbstractVector{<:AbstractMatrix{T}},
     uy_seq::AbstractVector{<:AbstractMatrix{T}},
-) where {T<:Real,S<:GaussianStateModel{T},O<:AbstractObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}}
     D = lds.latent_dim
     p = lds.obs_dim
     ux_dim = lds.state_input_dim
@@ -183,7 +183,7 @@ overwrites them each E-step.
 """
 function _initialize_td_sufficient_statistics(
     ::Type{T}, lds::LinearDynamicalSystem{T,S,O}, tsteps_per_trial::AbstractVector{Int}
-) where {T<:Real,S<:GaussianStateModel{T},O<:AbstractObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}}
     D = lds.latent_dim
     p = lds.obs_dim
     ux_dim = lds.state_input_dim
@@ -231,7 +231,7 @@ function _aggregate_td_suff_stats!(
     uy_seq::AbstractVector{<:AbstractMatrix{T}},
     y::AbstractVector{<:AbstractMatrix{T}},
     sws::SmoothWorkspace{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:AbstractObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}}
     D = lds.latent_dim
     p = lds.obs_dim
     ux_dim = lds.state_input_dim
@@ -436,7 +436,7 @@ function _aggregate_td_suff_stats_weighted!(
     y::AbstractVector{<:AbstractMatrix{T}},
     weights::AbstractVector{<:AbstractVector{T}},
     sws::SmoothWorkspace{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:AbstractObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}}
     D = lds.latent_dim
     p = lds.obs_dim
     ux_dim = lds.state_input_dim

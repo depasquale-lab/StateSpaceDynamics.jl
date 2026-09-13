@@ -48,7 +48,7 @@ function _fit_kalman!(
     tol::Float64=1e-6,
     progress::Bool=true,
     monotonicity_check::Bool=true,
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     eltype(y) === T || error("Observed data must be of type $(T); got $(eltype(y))")
 
     tsteps = size(y, 2)
@@ -101,7 +101,7 @@ function format_kf_data!(
     uy::Union{Nothing,AbstractArray{T,3}},
     tsteps::Int,
     ntrials::Int,
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
 
     # `data.ux` / `data.uy` carry user-supplied controls only. When the user
     # doesn't supply them, we use 0-column arrays — there's no longer any
@@ -117,7 +117,7 @@ end
 
 @views function initialize_SufficientStatistics(
     model::LinearDynamicalSystem{T,S,O}, data::Data{T}, kws::KalmanWorkspace{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:AbstractObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}}
     latent_dim = model.latent_dim
     obs_dim = model.obs_dim
     tsteps = size(data.y, 2)
@@ -232,7 +232,7 @@ function estep!(
     suf::SufficientStatistics{T},
     kws::KalmanWorkspace{T},
     data::Data{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     precompute_kalman_constants!(kws, lds, data)
 
     smooth_cov!(lds, kws)
@@ -252,7 +252,7 @@ Validate input/parameter dimensional consistency for the Kalman path. Called
 """
 function validate_kalman_inputs(
     lds::LinearDynamicalSystem{T,S,O}, data::Data{T}, ntrials::Int, tsteps::Int
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     # Dynamics input matrix `B`: zero-column means "no inputs", so `data.ux`
     # must also have zero rows. Non-zero columns require `data.ux` of matching
     # shape `(ux_dim, tsteps, ntrials)`.
@@ -296,7 +296,7 @@ function precompute_kalman_constants!(
     lds::LinearDynamicalSystem{T,S,O},
     data::Data{T};
     tol::Real=T(1e-6),
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     kws.P0_PD[] = tol_PD(lds.state_model.P0; tol=tol)
     kws.Q_PD[] = tol_PD(lds.state_model.Q; tol=tol)
     kws.R_PD[] = tol_PD(lds.obs_model.R; tol=tol)
@@ -348,7 +348,7 @@ end
 
 function smooth_cov!(
     lds::LinearDynamicalSystem{T,S,O}, kws::KalmanWorkspace{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     @inline forwards_cov!(lds, kws)
 
     @inline backwards_cov!(lds, kws)
@@ -356,7 +356,7 @@ end
 
 @views function forwards_cov!(
     lds::LinearDynamicalSystem{T,S,O}, kws::KalmanWorkspace{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     # tt = 1: pred_cov[1] is just the (toleranced) P0; pred_icov[1] is its
     # inverse; filt_cov[1] = inv(inv(P0) + CiRC) via the in-place info_update.
     kws.pred_cov[1] = kws.P0_PD[]
@@ -380,7 +380,7 @@ end
 
 function backwards_cov!(
     lds::LinearDynamicalSystem{T,S,O}, kws::KalmanWorkspace{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     # Hoist workspace fields into locals with concrete element types so
     # `@views` indexing below stays inside the typed branch of JET's
     # union-split analysis. `KalmanWorkspace{T}` declares these fields as
@@ -458,14 +458,14 @@ end
 
 function smooth_mean!(
     lds::LinearDynamicalSystem{T,S,O}, kws::KalmanWorkspace{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     forwards_mean!(lds, kws)
     return backwards_mean!(kws)
 end
 
 function forwards_mean!(
     lds::LinearDynamicalSystem{T,S,O}, kws::KalmanWorkspace{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     @views begin
         # filter initial mean
         mul!(kws.mean_tmp, kws.pred_icov[1], kws.pred_mean[:, 1, :], one(T), zero(T))
@@ -693,7 +693,7 @@ end
 
 function mstep!(
     lds::LinearDynamicalSystem{T,S,O}, suf::SufficientStatistics{T}, kws::KalmanWorkspace{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     D_lat = kws.latent_dim
 
     # initials =================================================
@@ -880,7 +880,7 @@ Returns `nothing` when the prior is absent.
 
 function compute_elbo(
     lds::LinearDynamicalSystem{T,S,O}, suf::SufficientStatistics{T}, kws::KalmanWorkspace{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     elbo = 0.0
 
     P0_PD = tol_PD(lds.state_model.P0)
@@ -958,7 +958,7 @@ end
 
 function marginal_loglikelihood(
     lds::LinearDynamicalSystem{T,S,O}, kws::KalmanWorkspace{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     total_ll = zero(T)
 
     # Hoist workspace fields with concrete eltype for JET; see backwards_cov!.

@@ -21,7 +21,7 @@ function Q_obs!(
     E_zz::AbstractArray{T,3},
     y::AbstractMatrix{T},
     uy::AbstractMatrix{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     obs_dim = lds.obs_dim
     tsteps = size(y, 2)
     C = lds.obs_model.C
@@ -78,7 +78,7 @@ function Q_obs!(
     E_z::AbstractMatrix{T},
     E_zz::AbstractArray{T,3},
     y::AbstractMatrix{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     uy = zeros(T, 0, size(y, 2))
     return Q_obs!(ws, lds, E_z, E_zz, y, uy)
 end
@@ -92,7 +92,7 @@ per-timestep loop of the legacy `Q_obs!(sws, lds, E_z, E_zz, y, uy)`.
 """
 function Q_obs!(
     sws::SmoothWorkspace{T}, lds::LinearDynamicalSystem{T,S,O}, suf::SufficientStatistics{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     D = lds.latent_dim
     p = lds.obs_dim
     uy_dim = lds.obs_input_dim
@@ -131,7 +131,7 @@ end
 
 function update_C_d!(
     lds::LinearDynamicalSystem{T,S,O}, suf::SufficientStatistics{T}, sws::SmoothWorkspace{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     lds.fit_bool[5] || return nothing
     D = lds.latent_dim
     uy_dim = lds.obs_input_dim
@@ -159,7 +159,7 @@ end
 
 function update_R!(
     lds::LinearDynamicalSystem{T,S,O}, suf::SufficientStatistics{T}, sws::SmoothWorkspace{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     lds.fit_bool[6] || return nothing
     p = lds.obs_dim
     D = lds.latent_dim

@@ -1,7 +1,8 @@
 # Pretty-printing (`Base.show`) for the LDS / SLDS model types. Extracted from
 # types.jl so the type definitions and constructors stay free of display logic.
 # Included after types.jl because each method signature references a type defined
-# there.
+# there. The structured state models in `somata/` carry their own `show` methods
+# alongside their type definitions.
 
 # Pretty print function that doesn't truncate arrays of model objects
 

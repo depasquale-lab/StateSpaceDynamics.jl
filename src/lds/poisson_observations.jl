@@ -29,7 +29,7 @@ function Q_obs!(
     p_smooth::AbstractArray{T,3},                 # state_dim × state_dim × T
     y::AbstractMatrix{T};                         # obs_dim × T
     weights::Union{Nothing,AbstractVector{T}}=nothing,
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     d = plds.obs_model.d
     C = plds.obs_model.C
 
@@ -91,7 +91,7 @@ function update_observation_model!(
     y::AbstractVector{<:AbstractMatrix{T}},
     sws_pool::Vector{SmoothWorkspace{T}},
     w::Union{Nothing,AbstractVector{<:AbstractVector{T}}}=nothing,
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     plds.fit_bool[5] || return nothing
 
     sws = sws_pool[1]       # f(params) is sequential; one workspace suffices

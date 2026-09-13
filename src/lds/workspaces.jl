@@ -503,7 +503,9 @@ Dispatches on the observation model type:
 """
 function compute_smooth_constants!(
     ws::SmoothWorkspace{WT}, lds::LinearDynamicalSystem{T,S,O}
-) where {WT<:Real,T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {
+    WT<:Real,T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}
+}
     A = lds.state_model.A
     Q = lds.state_model.Q
     P0 = lds.state_model.P0
@@ -599,7 +601,9 @@ end
 
 function compute_smooth_constants!(
     ws::SmoothWorkspace{WT}, lds::LinearDynamicalSystem{T,S,O}
-) where {WT<:Real,T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {
+    WT<:Real,T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}
+}
     A = lds.state_model.A
     Q = lds.state_model.Q
     P0 = lds.state_model.P0
@@ -711,7 +715,7 @@ For Poisson observation models, `yt_given_xt` is left as zero and Poisson terms 
 """
 function compute_slds_constants!(
     cc::LDSConstantCache{T}, lds::LinearDynamicalSystem{T,S,O}, I_mat::AbstractMatrix{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:AbstractObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}}
     A = lds.state_model.A
     Q = lds.state_model.Q
     P0 = lds.state_model.P0
@@ -1007,7 +1011,7 @@ Allocate a `KalmanWorkspace` sized for the given `lds` and data shape. Requires
 """
 @views function KalmanWorkspace(
     lds::LinearDynamicalSystem{T,S,O}, tsteps::Int, ntrials::Int
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     D = lds.latent_dim
     p = lds.obs_dim
     state_input_dim = size(lds.state_model.B, 2)
@@ -1020,23 +1024,28 @@ Allocate a `KalmanWorkspace` sized for the given `lds` and data shape. Requires
     # MN priors stored verbatim; no PDMat wrapping (the M-step needs (XX + Λ)
     # solves where XX changes every iteration, so a cached chol of Λ-alone
     # would not be reused).
-    placeholder_AB = lds.state_model.AB_prior
+    # Via the `_*_prior` accessors rather than the fields directly, so this constructor
+    # works for any `AbstractLinearGaussianStateModel` — the structured state models
+    # declare no IW/MN priors and the accessors return `nothing` for them.
+    placeholder_AB = _ab_prior(lds.state_model)
     placeholder_CD = lds.obs_model.CD_prior
 
-    if isnothing(lds.state_model.P0_prior)
+    p0_prior = _p0_prior(lds.state_model)
+    if isnothing(p0_prior)
         placeholder_P0_mu = zeros(T, D, D)
         placeholder_P0_df = 0
     else
-        placeholder_P0_mu = Matrix{T}(lds.state_model.P0_prior.Ψ)
-        placeholder_P0_df = lds.state_model.P0_prior.ν
+        placeholder_P0_mu = Matrix{T}(p0_prior.Ψ)
+        placeholder_P0_df = p0_prior.ν
     end
 
-    if isnothing(lds.state_model.Q_prior)
+    q_prior = _q_prior(lds.state_model)
+    if isnothing(q_prior)
         placeholder_Q_mu = zeros(T, D, D)
         placeholder_Q_df = 0
     else
-        placeholder_Q_mu = Matrix{T}(lds.state_model.Q_prior.Ψ)
-        placeholder_Q_df = lds.state_model.Q_prior.ν
+        placeholder_Q_mu = Matrix{T}(q_prior.Ψ)
+        placeholder_Q_df = q_prior.ν
     end
 
     if isnothing(lds.obs_model.R_prior)
@@ -1114,7 +1123,7 @@ end
 # (Absorbed from the former common.jl.)
 # =============================================================================
 
-function _extract_state_params(state_model::GaussianStateModel{T}) where {T}
+function _extract_state_params(state_model::AbstractLinearGaussianStateModel{T}) where {T}
     return (
         A=state_model.A,
         B=state_model.B,
@@ -1132,7 +1141,7 @@ Initialize a per-trial `FilterSmooth` buffer sized for `tsteps` timesteps.
 """
 function initialize_FilterSmooth(
     model::LinearDynamicalSystem{T,S,O}, tsteps::Int; cov_alias::Bool=false
-) where {T<:Real,S<:GaussianStateModel{T},O<:AbstractObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}}
     D = model.latent_dim
     if cov_alias
         p_smooth = zeros(T, 0, 0, 0)
@@ -1174,7 +1183,7 @@ function initialize_FilterSmooth(
     model::LinearDynamicalSystem{T,S,O},
     tsteps_per_trial::AbstractVector{<:Integer};
     cov_alias::Bool=false,
-) where {T<:Real,S<:GaussianStateModel{T},O<:AbstractObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}}
     # if tsteps_per_trial has varying lengths, we can't alias the cov caches to a shared zero-array
     if cov_alias && length(unique(tsteps_per_trial)) != 1
         throw(

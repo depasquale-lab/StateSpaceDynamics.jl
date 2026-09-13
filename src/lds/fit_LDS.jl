@@ -41,7 +41,9 @@ function joint_loglikelihood!(
     y::AbstractMatrix{T0},
     ux::AbstractMatrix{T0},
     uy::AbstractMatrix{T0},
-) where {T<:Real,T0<:Real,S<:GaussianStateModel{T0},O<:GaussianObservationModel{T0}}
+) where {
+    T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:GaussianObservationModel{T0}
+}
     tsteps = size(y, 2)
 
     A = lds.state_model.A
@@ -109,7 +111,9 @@ function joint_loglikelihood!(
     x::AbstractMatrix{T},
     lds::LinearDynamicalSystem{T0,S,O},
     y::AbstractMatrix{T0},
-) where {T<:Real,T0<:Real,S<:GaussianStateModel{T0},O<:GaussianObservationModel{T0}}
+) where {
+    T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:GaussianObservationModel{T0}
+}
     tsteps = size(y, 2)
     ux = zeros(T0, 0, tsteps)
     uy = zeros(T0, 0, tsteps)
@@ -137,7 +141,7 @@ function joint_loglikelihood!(
     lds::LinearDynamicalSystem{T,S,O},
     x::AbstractMatrix{T},
     y::AbstractMatrix{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     tsteps = size(y, 2)
     @assert length(ll) == tsteps
 
@@ -197,7 +201,7 @@ function Gradient!(
     x::AbstractMatrix{T},
     ux::AbstractMatrix{T},
     uy::AbstractMatrix{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     latent_dim, tsteps = size(x)
     A = lds.state_model.A
     b = lds.state_model.b
@@ -284,7 +288,7 @@ function Gradient!(
     lds::LinearDynamicalSystem{T,S,O},
     y::AbstractMatrix{T},
     x::AbstractMatrix{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     tsteps = size(x, 2)
     ux = zeros(T, 0, tsteps)
     uy = zeros(T, 0, tsteps)
@@ -305,7 +309,7 @@ function Hessian!(
     lds::LinearDynamicalSystem{T,S,O},
     y::AbstractMatrix{T},
     x::AbstractMatrix{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     return _fill_hessian_blocks!(sws, size(y, 2))
 end
 
@@ -390,7 +394,7 @@ function smooth!(
     sws::SmoothWorkspace{T},
     latent_inputs::AbstractMatrix{T},
     obs_inputs::AbstractMatrix{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     tsteps, D = size(y, 2), lds.latent_dim
     n_active = D * tsteps
     btd = sws.btd
@@ -450,7 +454,7 @@ function smooth!(
     fs::FilterSmooth{T},
     y::AbstractMatrix{T},
     sws::SmoothWorkspace{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     tsteps = size(y, 2)
     ux = zeros(T, 0, tsteps)
     uy = zeros(T, 0, tsteps)
@@ -478,7 +482,7 @@ function smooth!(
     sws_pool::Vector{SmoothWorkspace{T}},
     latent_inputs::AbstractVector{<:AbstractMatrix{T}},
     obs_inputs::AbstractVector{<:AbstractMatrix{T}},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     ntrials = length(y)
 
     if ntrials == 1
@@ -578,7 +582,7 @@ identical for every trial because it depends only on the covariances.
 """
 function _precompute_shared_cov!(
     sws::SmoothWorkspace{T}, lds::LinearDynamicalSystem{T,S,O}, tsteps::Int
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     D = lds.latent_dim
     btd = sws.btd
     # Hoist `p_smooth_shared` with a concrete eltype so the `Symmetrize!`
@@ -637,7 +641,7 @@ function _smooth_mean_only!(
     ux::AbstractMatrix{T},
     uy::AbstractMatrix{T},
     source_sws::SmoothWorkspace{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     tsteps, D = size(y, 2), lds.latent_dim
     n_active = D * tsteps
 
@@ -689,7 +693,7 @@ function Gradient_batched!(
     x::AbstractArray{T,3},
     ux::AbstractArray{T,3},
     uy::AbstractArray{T,3},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     tsteps = size(x, 2)
     A = lds.state_model.A
     b = lds.state_model.b
@@ -809,7 +813,7 @@ cache and `sws.batched_data_valid[] == true` (data was stacked at fit entry).
 """
 function _smooth_mean_only_batched!(
     lds::LinearDynamicalSystem{T,S,O}, tfs::TrialFilterSmooth{T}, sws::SmoothWorkspace{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     ntrials = length(tfs)
     D = lds.latent_dim
     tsteps = size(tfs[1].x_smooth, 2)
@@ -846,7 +850,7 @@ function smooth!(
     tfs::TrialFilterSmooth{T},
     y::AbstractVector{<:AbstractMatrix{T}},
     sws_pool::Vector{SmoothWorkspace{T}},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     latent_inputs = [zeros(T, 0, size(yt, 2)) for yt in y]
     obs_inputs = [zeros(T, 0, size(yt, 2)) for yt in y]
     return smooth!(lds, tfs, y, sws_pool, latent_inputs, obs_inputs)
@@ -870,7 +874,7 @@ function estep!(
     latent_inputs::AbstractVector{<:AbstractMatrix{T}},
     obs_inputs::AbstractVector{<:AbstractMatrix{T}},
     sws_pool::Vector{SmoothWorkspace{T}},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
 
     # smooth each trial
     smooth!(lds, tfs, y, sws_pool, latent_inputs, obs_inputs)
@@ -895,36 +899,19 @@ function elbo!(
     suf::SufficientStatistics{T},
     sws::SmoothWorkspace{T},
     total_entropy::T,
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     Q_total = Q_state!(sws, lds, suf) + Q_obs!(sws, lds, suf)
 
-    prior_term = zero(T)
-    if lds.state_model.Q_prior !== nothing
-        prior_term += iw_logprior_term(lds.state_model.Q, lds.state_model.Q_prior)
-    end
-    if lds.state_model.P0_prior !== nothing
-        prior_term += iw_logprior_term(lds.state_model.P0, lds.state_model.P0_prior)
-    end
+    # State-side priors dispatch on the state-model type: the unconstrained
+    # `GaussianStateModel` contributes IW terms on (Q, P0) plus an MN term on
+    # [A b B], whereas the structured models contribute VM/IG terms on their
+    # own scalar parameters. See `_state_logprior`.
+    prior_term = _state_logprior(lds, suf, sws)
+
     if lds.obs_model.R_prior !== nothing
         prior_term += iw_logprior_term(lds.obs_model.R, lds.obs_model.R_prior)
     end
 
-    # MN-prior log-prior contributions for [A b B] (dynamics) and [C d D] (obs).
-    # Required for ELBO monotonicity under MN priors — the M-step's `mn_map`
-    # update + the IW posterior scale modification together maximize the
-    # MAP objective, but without this term the displayed ELBO drops the
-    # MN-quadratic piece and can appear non-monotone.
-    if lds.state_model.AB_prior !== nothing
-        D = lds.latent_dim
-        ux_dim = lds.state_input_dim
-        W_ab = view(sws.AB, :, 1:(D + 1 + ux_dim))
-        copyto!(view(W_ab, :, 1:D), lds.state_model.A)
-        copyto!(view(W_ab, :, D + 1), lds.state_model.b)
-        if ux_dim > 0
-            copyto!(view(W_ab, :, (D + 2):(D + 1 + ux_dim)), lds.state_model.B)
-        end
-        prior_term += mn_logprior_term(W_ab, lds.state_model.Q, lds.state_model.AB_prior)
-    end
     if lds.obs_model.CD_prior !== nothing
         D = lds.latent_dim
         uy_dim = lds.obs_input_dim
@@ -950,7 +937,7 @@ EM iteration after `_aggregate_td_suff_stats!`.
 """
 function mstep!(
     lds::LinearDynamicalSystem{T,S,O}, suf::SufficientStatistics{T}, sws::SmoothWorkspace{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     update_initial_state_mean!(lds, suf)
     update_initial_state_covariance!(lds, suf, sws)
     update_A_b!(lds, suf, sws)
@@ -992,7 +979,7 @@ function fit!(
     progress::Bool=true,
     latent_inputs::Union{Nothing,AbstractVector{<:AbstractMatrix{T}}}=nothing,
     obs_inputs::Union{Nothing,AbstractVector{<:AbstractMatrix{T}}}=nothing,
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     tsteps_per_trial = [size(yt, 2) for yt in y]
     latent_inputs = _normalize_multitrial_latent_inputs(
         latent_inputs, lds.state_input_dim, tsteps_per_trial, T, "latent_inputs"
@@ -1019,7 +1006,7 @@ function _fit_tridiag!(
     max_iter::Int=100,
     tol::Float64=1e-6,
     progress::Bool=true,
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     tsteps_per_trial = [size(yt, 2) for yt in y]
     T_max = maximum(tsteps_per_trial)
     elbos = Vector{T}(undef, max_iter)
@@ -1097,7 +1084,7 @@ end
 
 function fit!(
     lds::LinearDynamicalSystem{T,S,O}, y::AbstractArray{T}; kwargs...
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     # reshape y from [obs_dim, tsteps, trials] to vector of matrices if needed
     if ndims(y) == 3
         obs_dim, tsteps, ntrials = size(y)
@@ -1115,7 +1102,7 @@ function smooth!(
     lds::LinearDynamicalSystem{T,S,O},
     tfs::TrialFilterSmooth{T},
     y::AbstractVector{<:AbstractMatrix{T}},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     T_max = maximum(size(yt, 2) for yt in y)
     npool = Threads.maxthreadid()
     sws_pool = [SmoothWorkspace(T, lds.latent_dim, lds.obs_dim, T_max) for _ in 1:npool]
@@ -1124,7 +1111,13 @@ end
 
 function joint_loglikelihood(
     x::AbstractMatrix{XT}, lds::LinearDynamicalSystem{T,S,O}, y::AbstractMatrix{YT}
-) where {T<:Real,YT<:Real,XT<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {
+    T<:Real,
+    YT<:Real,
+    XT<:Real,
+    S<:AbstractLinearGaussianStateModel{T},
+    O<:GaussianObservationModel{T},
+}
     tsteps = size(y, 2)
     WT = promote_type(T, YT, XT)
     ws = SmoothWorkspace(WT, lds.latent_dim, lds.obs_dim, tsteps)
@@ -1140,15 +1133,31 @@ Gaussian `LinearDynamicalSystem`, computed by running the Kalman filter and summ
 the one-step-ahead predictive densities (latent states integrated out). Valid for
 any fitted model with a `GaussianObservationModel`.
 
+Works for every [`AbstractLinearGaussianStateModel`](@ref) — the unconstrained
+[`GaussianStateModel`](@ref) as well as the structured
+[`OscillatorStateModel`](@ref) and [`AutoRegressiveStateModel`](@ref) — since it reads
+only the dynamics fields `(A, Q, b, x0, P0)` that every subtype exposes. Being a
+*covariance*-form filter it Cholesky-factorizes only the `obs_dim × obs_dim` innovation
+covariance `S = C P C' + R`, never `Q` — so `Q` need only be positive definite because
+`validate_LDS` and the information-form smoother require it, not because this function
+does.
+
 This is the `StatsAPI.loglikelihood` method for the LDS; for the complete-data
 log-likelihood `log p(x, y)` given a trajectory `x`, see `joint_loglikelihood`.
 
 Returns the **total** log-likelihood. Divide by `obs_dim * tsteps * ntrials` for a
 per-observation score that is comparable across configurations.
+
+!!! warning "Dynamics and observation inputs are ignored"
+    This method takes no `latent_inputs` / `obs_inputs` arguments and does not consult
+    `state_model.B` or `obs_model.D`. For a model with nonzero-column `B` or `D` the
+    returned value is the log-likelihood of the *uncontrolled* model and will not match
+    the ELBO from `fit!`. The structured state models never carry inputs, so this
+    affects only `GaussianStateModel` with controls.
 """
 function loglikelihood(
     lds::LinearDynamicalSystem{T,SM,OM}, y::AbstractArray{T,3}
-) where {T<:Real,SM<:GaussianStateModel{T},OM<:GaussianObservationModel{T}}
+) where {T<:Real,SM<:AbstractLinearGaussianStateModel{T},OM<:GaussianObservationModel{T}}
     A = lds.state_model.A
     Q = lds.state_model.Q
     b = lds.state_model.b
@@ -1230,7 +1239,7 @@ end
 # vector of matrices (e.g., for ragged multi-trial observation)
 function loglikelihood(
     lds::LinearDynamicalSystem{T,SM,OM}, y::AbstractVector{<:AbstractMatrix{T}}
-) where {T<:Real,SM<:GaussianStateModel{T},OM<:GaussianObservationModel{T}}
+) where {T<:Real,SM<:AbstractLinearGaussianStateModel{T},OM<:GaussianObservationModel{T}}
     y_comb = cat(y...; dims=3)
     return loglikelihood(lds, y_comb)
 end
@@ -1238,7 +1247,7 @@ end
 # single-trial observation (Matrix)
 function loglikelihood(
     lds::LinearDynamicalSystem{T,SM,OM}, y::AbstractMatrix{T}
-) where {T<:Real,SM<:GaussianStateModel{T},OM<:GaussianObservationModel{T}}
+) where {T<:Real,SM<:AbstractLinearGaussianStateModel{T},OM<:GaussianObservationModel{T}}
     y_comb = reshape(y, size(y, 1), size(y, 2), 1)  # add singleton trial dimension if missing
     return loglikelihood(lds, y_comb)
 end

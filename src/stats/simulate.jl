@@ -105,7 +105,7 @@ function Random.rand(
     tsteps::Integer;
     latent_inputs::Union{Nothing,AbstractMatrix{T}}=nothing,
     obs_inputs::Union{Nothing,AbstractMatrix{T}}=nothing,
-) where {T<:Real,S<:GaussianStateModel{T},O<:AbstractObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}}
     state_params = _extract_state_params(lds.state_model)
     obs_params = _extract_obs_params(lds.obs_model)
     Ti = Int(tsteps)
@@ -127,7 +127,7 @@ function Random.rand(
     tsteps_per_trial::AbstractVector{<:Integer};
     latent_inputs::Union{Nothing,AbstractVector{<:AbstractMatrix{T}}}=nothing,
     obs_inputs::Union{Nothing,AbstractVector{<:AbstractMatrix{T}}}=nothing,
-) where {T<:Real,S<:GaussianStateModel{T},O<:AbstractObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}}
     state_params = _extract_state_params(lds.state_model)
     obs_params = _extract_obs_params(lds.obs_model)
 
