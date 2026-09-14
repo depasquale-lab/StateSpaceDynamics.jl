@@ -303,13 +303,18 @@ end
 # (`dosc`) proposes candidate oscillators by decomposing a high-order AR fit,
 # fits models of increasing size by EM, and selects one at the knee of the
 # log-likelihood curve. Here we run it on a three-oscillator signal.
+#
+# The signal is the only positional argument; `fs` is an optional keyword. Leave
+# it out and the search works in cycles per sample instead of hertz, which is
+# also what lets it handle rates and frequency ranges — including components
+# just above DC — that a hertz-denominated noise floor cannot express.
 
 osc_3 = OscillatorStateModel(;
     a=[0.98, 0.99, 0.96], freq=[2.0, 10.0, 22.0], σ²=[1.0, 3.0, 0.5], fs=fs
 )
 _, y_search = rand(StableRNG(20250914), LinearDynamicalSystem(osc_3; R=1.5), tsteps);
 
-dom = dosc(y_search, fs; osc_range=5)
+dom = dosc(y_search; fs=fs, osc_range=5)
 
 # The search recovers the three true frequencies, and `selected_model` returns
 # the chosen fit — an ordinary `LinearDynamicalSystem` you can smooth, score or

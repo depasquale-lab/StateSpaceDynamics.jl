@@ -416,6 +416,13 @@ using SSDTest
                 test_dosc_search()
                 test_dosc_model_select()
                 test_dosc_options()
+                test_dosc_spec_show()
+            end
+
+            @testset "Frequency range and sampling rate" begin
+                test_dosc_no_sampling_rate()
+                test_dosc_low_sampling_rate()
+                test_dosc_near_dc_candidates()
             end
 
             @testset "Residual diagnostics" begin

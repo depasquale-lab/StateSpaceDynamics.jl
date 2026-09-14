@@ -219,9 +219,10 @@ anderson_darling(e::AbstractMatrix{<:Real}) = anderson_darling(vec(e))
 
 Run every residual diagnostic on the selected model's one-step prediction residuals.
 
-`lags` defaults to `round(Int, fs)` — one second of lags, somata's choice — and
-`model_df`/`ddof` default to `3·ncomp`, the number of oscillator parameters the residuals
-have already absorbed.
+`lags` defaults to `round(Int, fs)` — one second of lags, somata's choice — or to `20`
+when the search ran without a sampling rate (`dom.fs === nothing`), where a second has no
+meaning. Either way it is at least `3·ncomp + 1`, since `model_df`/`ddof` default to
+`3·ncomp`, the number of oscillator parameters the residuals have already absorbed.
 
 Returns a `NamedTuple` with `durbin_watson`, `ljung_box`, `breusch_godfrey_lm`,
 `dagostino_pearson` and `anderson_darling` entries, plus the `residuals` themselves.
@@ -234,7 +235,15 @@ function diagnose_residuals(
     e = vec(innovations(dom))
     ncomp = dom.selected
     dfree = 3 * ncomp
-    lb_lags = lags === nothing ? max(round(Int, dom.fs), dfree + 1) : lags
+    # One second of lags, somata's choice — which needs a sampling rate. Without one
+    # there is no "second", so fall back to 20 lags, the usual portmanteau default.
+    lb_lags = if lags !== nothing
+        lags
+    elseif dom.fs === nothing
+        max(20, dfree + 1)
+    else
+        max(round(Int, dom.fs), dfree + 1)
+    end
 
     return (
         residuals=e,

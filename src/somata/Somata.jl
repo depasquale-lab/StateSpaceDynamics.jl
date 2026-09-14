@@ -111,16 +111,6 @@ export estimate_r, initialize_allosc, fit_ar, innovations, ebic, find_knee
 export durbin_watson, ljung_box, breusch_godfrey_lm, dagostino_pearson
 export anderson_darling, diagnose_residuals
 
-"""
-    ncomps(sm) -> Int
-
-Number of independent components in a structured state model: oscillators for an
-[`OscillatorStateModel`](@ref), autoregressive processes for an
-[`AutoRegressiveStateModel`](@ref), and the total over all sub-models for a
-[`CompositeStateModel`](@ref) (whose sub-models are `sm.components`).
-"""
-function ncomps end
-
 #=============================================================================
 Upstream attribution notice
 
@@ -174,6 +164,16 @@ function _license_notice_once(io::IO=stdout)
     print(io, _SOMATA_LICENSE_NOTICE)
     return nothing
 end
+
+"""
+    ncomps(sm) -> Int
+
+Number of independent components in a structured state model: oscillators for an
+[`OscillatorStateModel`](@ref), autoregressive processes for an
+[`AutoRegressiveStateModel`](@ref), and the total over all sub-models for a
+[`CompositeStateModel`](@ref) (whose sub-models are `sm.components`).
+"""
+function ncomps end
 
 """
     _latent_dim(sm) -> Int

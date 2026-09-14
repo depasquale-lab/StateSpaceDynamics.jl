@@ -691,7 +691,8 @@ function test_somata_license_notice()
             () -> CompositeStateModel(
                 OscillatorStateModel(; a=[0.9], freq=[10.0], σ²=[1.0], fs=100.0)
             ),
-            () -> dosc(randn(MersenneTwister(3601), 200), 100.0; osc_range=1, em_iters=2),
+            () ->
+                dosc(randn(MersenneTwister(3601), 200); fs=100.0, osc_range=1, em_iters=2),
         )
         for f in entry_points
             flag[] = 0

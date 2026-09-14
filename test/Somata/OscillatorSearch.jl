@@ -89,8 +89,18 @@ function test_dosc_estimate_r()
     @test isapprox(R, 1.0; rtol=0.2)
     @test R < var(y) / 10          # nowhere near the total variance
 
-    # Degenerate bands are rejected rather than silently producing nonsense.
-    @test_throws ArgumentError Somata.estimate_r(y, 20.0; freq_cutoff=1.0)
+    # Bands that somata's absolute margins could not express are now handled by falling
+    # back to margins relative to Nyquist, rather than rejected: a low sampling rate, a
+    # cutoff far below Nyquist, and no sampling rate at all all produce a finite estimate.
+    @test isfinite(Somata.estimate_r(y, 20.0; freq_cutoff=1.0))
+    @test isfinite(Somata.estimate_r(y, 4.0; freq_cutoff=1.5))
+    @test Somata.estimate_r(y; freq_cutoff=0.4) ==
+        Somata.estimate_r(y, 1.0; freq_cutoff=0.4)
+
+    # Genuinely impossible bands still throw.
+    @test_throws ArgumentError Somata.estimate_r(y, fs; freq_cutoff=0.0)
+    @test_throws ArgumentError Somata.estimate_r(y, fs; freq_cutoff=-5.0)
+    @test_throws ArgumentError Somata.estimate_r(y, 0.0; freq_cutoff=1.0)
     return nothing
 end
 
@@ -98,7 +108,7 @@ end
     test_dosc_initialize_allosc()
 
 The spectral decomposition must return exactly `osc_range` candidates, ordered by
-descending variance, with frequencies inside `[0.1, fs/2)` and damping in `(0, 1]`, and
+descending variance, with frequencies inside `(0, fs/2)` and damping in `(0, 1]`, and
 must surface the frequencies actually present in the signal.
 """
 function test_dosc_initialize_allosc()
@@ -109,7 +119,7 @@ function test_dosc_initialize_allosc()
         specs = Somata.initialize_allosc(fs, y, R; osc_range=osc_range)
         @test length(specs) == osc_range
         @test all(s -> 0 < s.a <= 1, specs)
-        @test all(s -> 0.1 <= s.freq < fs / 2, specs)
+        @test all(s -> 0 < s.freq < fs / 2, specs)
         @test all(s -> s.σ² > 0, specs)
     end
 
@@ -125,7 +135,7 @@ function test_dosc_initialize_allosc()
 
     # The well-resolved mid-band components must show up among the candidates. The 2 Hz
     # component deliberately is not asserted here: at `a = 0.98` and `fs = 100` an AR fit
-    # can place that pole at or below DC, where the 0.1 Hz floor catches it — which is
+    # can place that pole at or below DC, where the frequency floor catches it — which is
     # exactly what happens on this draw. EM recovers it (see `test_dosc_search`); the
     # decomposition only has to get close enough to initialise from.
     specs = Somata.initialize_allosc(fs, y, R; osc_range=7)
@@ -234,7 +244,7 @@ where oscillators are still being added.
 """
 function test_dosc_search()
     y, fs, truefreqs = _dosc_testdata()
-    dom = Somata.dosc(y, fs; osc_range=6)
+    dom = Somata.dosc(y; fs=fs, osc_range=6)
 
     @test dom isa Somata.DecomposedOscillatorModel
     @test length(dom.fitted) == 6
@@ -288,9 +298,9 @@ reproducible from the recorded trajectories.
 function test_dosc_model_select()
     y, fs, _ = _dosc_testdata(; tsteps=2000)
 
-    dom_knee = Somata.dosc(y, fs; osc_range=5, model_select=:knee)
-    dom_max = Somata.dosc(y, fs; osc_range=5, model_select=:max)
-    dom_ebic = Somata.dosc(y, fs; osc_range=5, model_select=:ebic)
+    dom_knee = Somata.dosc(y; fs=fs, osc_range=5, model_select=:knee)
+    dom_max = Somata.dosc(y; fs=fs, osc_range=5, model_select=:max)
+    dom_ebic = Somata.dosc(y; fs=fs, osc_range=5, model_select=:ebic)
 
     # Same search, so the trajectories must be identical; only the pick differs.
     @test dom_knee.loglik ≈ dom_max.loglik
@@ -300,10 +310,10 @@ function test_dosc_model_select()
     @test dom_ebic.selected == argmin(dom_ebic.ebic)
     @test dom_knee.selected == Somata.find_knee(dom_knee.loglik)
 
-    @test_throws ArgumentError Somata.dosc(y, fs; model_select=:nonsense)
-    @test_throws ArgumentError Somata.dosc(y, fs; osc_range=0)
+    @test_throws ArgumentError Somata.dosc(y; fs=fs, model_select=:nonsense)
+    @test_throws ArgumentError Somata.dosc(y; fs=fs, osc_range=0)
     # Multichannel input is out of scope for dOsc and must be rejected.
-    @test_throws ArgumentError Somata.dosc(randn(StableRNG(3), 2, 500), fs)
+    @test_throws ArgumentError Somata.dosc(randn(StableRNG(3), 2, 500); fs=fs)
     return nothing
 end
 
@@ -316,23 +326,23 @@ function test_dosc_options()
     y, fs, _ = _dosc_testdata(; tsteps=1500)
 
     # A supplied R bypasses `estimate_r`.
-    dom = Somata.dosc(y, fs; osc_range=3, R=2.5)
+    dom = Somata.dosc(y; fs=fs, osc_range=3, R=2.5)
     @test dom.R0 == 2.5
     @test dom.fitted[1].obs_model.R_prior.Ψ[1, 1] ≈ 2.5 * (dom.R0 * 0 + 0.1 * 1500 + 2)
 
     # noise_start is recorded and validated.
-    dom2 = Somata.dosc(y, fs; osc_range=2, noise_start=35.0)
+    dom2 = Somata.dosc(y; fs=fs, osc_range=2, noise_start=35.0)
     @test dom2.noise_start == 35.0
-    @test_throws ArgumentError Somata.dosc(y, fs; noise_start=-1.0)
+    @test_throws ArgumentError Somata.dosc(y; fs=fs, noise_start=-1.0)
 
     # Fewer EM iterations must give a worse (or equal) fit at the same size.
-    few = Somata.dosc(y, fs; osc_range=2, em_iters=2)
-    many = Somata.dosc(y, fs; osc_range=2, em_iters=60)
+    few = Somata.dosc(y; fs=fs, osc_range=2, em_iters=2)
+    many = Somata.dosc(y; fs=fs, osc_range=2, em_iters=60)
     @test many.loglik[2] >= few.loglik[2] - 1e-6
 
     # R_hp = 0 leaves R essentially at its MLE; a large R_hp pins it near R0.
-    loose = Somata.dosc(y, fs; osc_range=2, R=3.0, R_hp=0.0)
-    tight = Somata.dosc(y, fs; osc_range=2, R=3.0, R_hp=1000.0)
+    loose = Somata.dosc(y; fs=fs, osc_range=2, R=3.0, R_hp=0.0)
+    tight = Somata.dosc(y; fs=fs, osc_range=2, R=3.0, R_hp=1000.0)
     @test abs(Somata.selected_model(tight).obs_model.R[1, 1] - 3.0) <
         abs(Somata.selected_model(loose).obs_model.R[1, 1] - 3.0)
     return nothing
@@ -406,7 +416,7 @@ selected model is in fact correct.
 """
 function test_diagnose_residuals()
     y, fs, _ = _dosc_testdata(; tsteps=3000)
-    dom = Somata.dosc(y, fs; osc_range=5)
+    dom = Somata.dosc(y; fs=fs, osc_range=5)
     d = Somata.diagnose_residuals(dom)
 
     @test length(d.residuals) == size(y, 2)
@@ -421,5 +431,129 @@ function test_diagnose_residuals()
     # Custom lag counts are honoured.
     d2 = Somata.diagnose_residuals(dom; lags=30, nlags=4)
     @test d2.ljung_box != d.ljung_box
+    return nothing
+end
+
+"""
+    test_dosc_no_sampling_rate()
+
+`fs` is a keyword and may be left unset, in which case every frequency is in cycles per
+sample. Scaling a normalized search by `fs` must reproduce the search run at that `fs`:
+the only `fs`-dependent quantities are frequencies, so the whole pipeline is
+scale-equivariant once `R` and `noise_start` are matched.
+"""
+function test_dosc_no_sampling_rate()
+    y, fs, truefreqs = _dosc_testdata()
+
+    dom = Somata.dosc(y; osc_range=4, em_iters=20)
+    @test dom isa Somata.DecomposedOscillatorModel
+    @test dom.fs === nothing
+    # Default noise floor is the top fifth of the band, since somata's absolute rules are
+    # meaningless without a rate.
+    @test dom.noise_start ≈ 0.8 * 0.5
+
+    sm = Somata.selected_model(dom).state_model
+    @test sm.fs === nothing
+    # Without an `fs` there is nothing to report hertz against, by design.
+    @test_throws ArgumentError oscillator_frequencies(sm)
+
+    # Normalized frequencies scale to the true ones.
+    cycles = sort(sm.ω ./ (2π))
+    @test all(0 .< cycles .< 0.5)
+    for f in truefreqs
+        @test minimum(abs.(cycles .* fs .- f)) < 0.5
+    end
+
+    # Scale equivariance, with the two `fs`-independent inputs pinned.
+    hz = Somata.dosc(y; fs=fs, osc_range=4, R=1.5, noise_start=30.0, em_iters=20)
+    norm = Somata.dosc(y; osc_range=4, R=1.5, noise_start=30.0 / fs, em_iters=20)
+    @test Somata.ncomps(norm) == Somata.ncomps(hz)
+    @test norm.R0 == hz.R0
+    f_hz = sort(oscillator_frequencies(Somata.selected_model(hz).state_model))
+    f_norm = sort(Somata.selected_model(norm).state_model.ω ./ (2π)) .* fs
+    @test f_norm ≈ f_hz rtol = 1e-8
+    @test norm.loglik ≈ hz.loglik rtol = 1e-8
+
+    # The diagnostics need a lag count, which normally comes from `fs`; without one they
+    # still run, on the portmanteau default.
+    d = Somata.diagnose_residuals(dom)
+    @test length(d.residuals) == size(y, 2)
+    @test 0 <= d.ljung_box[2] <= 1
+    return nothing
+end
+
+"""
+    test_dosc_low_sampling_rate()
+
+A sampling rate below 40 Hz leaves somata's `fs/2 − 20` noise floor non-positive, and
+below 10 Hz its `fs/2 − 5` fallback too. The relative fallback keeps the search usable
+there instead of throwing.
+"""
+function test_dosc_low_sampling_rate()
+    fs = 8.0
+    truth = Somata.OscillatorStateModel(; a=[0.98], freq=[1.0], σ²=[1.0], fs=fs)
+    _, y = rand(StableRNG(31), LinearDynamicalSystem(truth; R=0.3), 3000)
+
+    dom = Somata.dosc(y; fs=fs, osc_range=3, em_iters=20)
+    @test dom.noise_start ≈ 0.8 * (fs / 2)
+    @test dom.R0 > 0
+    freqs = oscillator_frequencies(Somata.selected_model(dom).state_model)
+    @test minimum(abs.(freqs .- 1.0)) < 0.2
+
+    # The middle rung of the chain: 10 < fs <= 40 uses somata's `fs/2 - 5`.
+    mid = Somata.dosc(y; fs=30.0, osc_range=2, em_iters=5)
+    @test mid.noise_start ≈ 30.0 / 2 - 5
+    # And above 40 Hz the primary rule applies, unchanged from somata.
+    hi = Somata.dosc(y; fs=100.0, osc_range=2, em_iters=5)
+    @test hi.noise_start ≈ 100.0 / 2 - 20
+    return nothing
+end
+
+"""
+    test_dosc_near_dc_candidates()
+
+The candidate frequency floor is relative to Nyquist, so a component sitting just above
+DC keeps its own frequency instead of being relocated to somata's fixed 0.1 Hz.
+"""
+function test_dosc_near_dc_candidates()
+    fs = 100.0
+    # A random walk plus noise: its AR fit has a pole at (or just off) DC.
+    rw = cumsum(randn(StableRNG(7), 3000)) .+ 0.5 .* randn(StableRNG(8), 3000)
+
+    default_specs = Somata.initialize_allosc(fs, rw, 0.25; osc_range=3)
+    somata_specs = Somata.initialize_allosc(fs, rw, 0.25; osc_range=3, freq_floor=0.1)
+
+    # The near-DC mode lands on the floor in both cases — but the floors differ by orders
+    # of magnitude, and the default one is what lets a near-DC component stay near DC.
+    @test minimum(s.freq for s in default_specs) ≈ 1e-4 * (fs / 2)
+    @test minimum(s.freq for s in somata_specs) ≈ 0.1
+    @test all(s -> s.freq > 0, default_specs)
+
+    # The floor scales with the band, so a normalized search floors proportionally.
+    norm_specs = Somata.initialize_allosc(nothing, rw, 0.25; osc_range=3)
+    @test minimum(s.freq for s in norm_specs) ≈ 1e-4 * 0.5
+
+    @test_throws ArgumentError Somata.initialize_allosc(fs, rw, 0.25; freq_floor=0.0)
+    @test_throws ArgumentError Somata.initialize_allosc(fs, rw, 0.25; freq_floor=-1.0)
+
+    # `dosc` threads the keyword through.
+    dom = Somata.dosc(rw; fs=fs, osc_range=2, freq_floor=0.1, em_iters=5)
+    @test minimum(c.freq for c in dom.candidates) >= 0.1
+    return nothing
+end
+
+"""
+    test_dosc_spec_show()
+
+An `OscillatorSpec` carries no sampling rate, so its display must not claim a unit its
+frequency may not have.
+"""
+function test_dosc_spec_show()
+    out = sprint(show, Somata.OscillatorSpec(0.98, 10.0, 1.5))
+    @test occursin("OscillatorSpec(", out)
+    @test occursin("a=0.98", out)
+    @test occursin("freq=10.0", out)
+    @test occursin("σ²=1.5", out)
+    @test !occursin("Hz", out)
     return nothing
 end
