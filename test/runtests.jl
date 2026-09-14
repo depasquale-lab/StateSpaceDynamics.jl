@@ -331,6 +331,11 @@ using SSDTest
                 test_structured_loglikelihood_shapes_and_aliases()
             end
 
+            @testset "Structured blocks / steady state" begin
+                test_structured_state_block_sizes()
+                test_structured_steady_state_fit()
+            end
+
             @testset "Smoother and workspaces" begin
                 test_structured_smooth()
                 test_structured_ragged_multitrial()
@@ -370,6 +375,15 @@ using SSDTest
             test_block_tridiagonal_inverse_logdet()
             test_block_tridiagonal_solve()
             test_block_tridiagonal_solve_spd()
+        end
+
+        @testset "Structured blocks" begin
+            test_block_diagonal_matrix()
+            test_uniform_blocks()
+        end
+
+        @testset "Steady-state block tridiagonal" begin
+            test_block_tridiagonal_steady_state()
         end
 
         @testset "Covariance info-form update" begin

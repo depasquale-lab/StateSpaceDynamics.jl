@@ -120,6 +120,10 @@ end
 
 ncomps(sm::AutoRegressiveStateModel) = length(sm.order)
 
+# One companion block of `A` per component, with `Q` diagonal, so `Q⁻¹A` is
+# block-diagonal with the components' orders as block sizes.
+state_block_sizes(sm::AutoRegressiveStateModel) = collect(Int, sm.order)
+
 """
     _ar_block_range(order, i) -> UnitRange{Int}
 

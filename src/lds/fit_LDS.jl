@@ -327,8 +327,15 @@ function _fill_hessian_blocks!(sws::SmoothWorkspace{T}, tsteps::Int) where {T<:R
     end
 
     btd.H_diag[1] .= sws.yt_given_xt .+ sws.xt1_given_xt .+ sws.x_t
-    for i in 2:(tsteps - 1)
-        btd.H_diag[i] .= sws.yt_given_xt .+ sws.xt_given_xt_1 .+ sws.xt1_given_xt
+    # Every interior block is the same three-term sum — the model is time-invariant, so
+    # only the endpoints differ. Evaluate it once into block 2 and copy that across,
+    # rather than re-running a 3-input broadcast `tsteps - 2` times. The blocks still
+    # need distinct storage because the solver factorizes each one in place.
+    if tsteps >= 3
+        btd.H_diag[2] .= sws.yt_given_xt .+ sws.xt_given_xt_1 .+ sws.xt1_given_xt
+        for i in 3:(tsteps - 1)
+            copyto!(btd.H_diag[i], btd.H_diag[2])
+        end
     end
     btd.H_diag[tsteps] .= sws.yt_given_xt .+ sws.xt_given_xt_1
 
@@ -404,9 +411,6 @@ function smooth!(
     # Workspace buffers may be sized for a longer trial; take active-length views.
     X0 = view(sws.X₀, 1:n_active)
     grad_vec = view(sws.grad_vec, 1:n_active)
-    neg_diag_v = view(btd.neg_diag, 1:tsteps)
-    neg_sub_v = view(btd.neg_sub, 1:(tsteps - 1))
-    neg_super_v = view(btd.neg_super, 1:(tsteps - 1))
 
     # Warm-start from previous E[z].
     copyto!(X0, fs.E_z)
@@ -419,10 +423,117 @@ function smooth!(
     end
 
     # Hessian is independent of `ux`/`uy` (linear-Gaussian model has identical
-    # precision blocks regardless of input means).
-    Hessian!(sws, lds, y, x_mat)
-    _negate_blocks!(btd, tsteps)
+    # precision blocks regardless of input means) *and* of `t`, so only three of its
+    # `3·tsteps - 2` blocks are distinct. Build those three and alias the rest rather
+    # than filling and then negating `tsteps` copies of each — see `UniformBlocks`.
+    if tsteps >= 3
+        nd_first, nd_int, nd_last = btd.neg_diag[1], btd.neg_diag[2], btd.neg_diag[3]
+        nd_first .= .-(sws.yt_given_xt .+ sws.xt1_given_xt .+ sws.x_t)
+        nd_int .= .-(sws.yt_given_xt .+ sws.xt_given_xt_1 .+ sws.xt1_given_xt)
+        nd_last .= .-(sws.yt_given_xt .+ sws.xt_given_xt_1)
+        neg_diag_v = UniformBlocks(nd_first, nd_int, nd_last, tsteps)
 
+        # The off-diagonal blocks are `∓Q⁻¹A`, which is block-diagonal whenever the
+        # state model's components are dynamically independent. Carrying them as a
+        # `BlockDiagonalMatrix` lets the block-tridiagonal recursions skip the
+        # structural zeros: at 8 oscillators that is 32 nonzeros out of 256.
+        # Gated on `STRUCTURED_OFFDIAG_MIN_DIM`: below the crossover a dense `gemm` beats
+        # the block loop, and staying dense also keeps results bit-identical to the
+        # unstructured path. See that constant for the measured crossover.
+        blk = D >= STRUCTURED_OFFDIAG_MIN_DIM ? state_block_sizes(lds.state_model) : nothing
+        ns = btd.neg_sub[1]
+        nsup = btd.neg_super[1]
+        ns .= .-sws.H_sub_entry
+        nsup .= .-sws.H_super_entry
+        logdet_precision = if blk === nothing
+            _smooth_finish!(
+                fs,
+                sws,
+                btd,
+                X0,
+                grad_vec,
+                x_mat,
+                neg_diag_v,
+                UniformBlocks(ns, tsteps - 1),
+                UniformBlocks(nsup, tsteps - 1),
+                tsteps,
+            )
+        else
+            # Allocated per E-step rather than cached in the workspace: this is `ncomp`
+            # tiny blocks (a few hundred bytes), built once per trial per E-step, against
+            # an `O(tsteps · latent_dim³)` solve. Not worth threading block sizes through
+            # every workspace constructor for.
+            bd_sub = block_diagonal_from_dense!(BlockDiagonalMatrix(T, blk), ns)
+            bd_super = block_diagonal_from_dense!(BlockDiagonalMatrix(T, blk), nsup)
+            _smooth_finish!(
+                fs,
+                sws,
+                btd,
+                X0,
+                grad_vec,
+                x_mat,
+                neg_diag_v,
+                UniformBlocks(bd_sub, tsteps - 1),
+                UniformBlocks(bd_super, tsteps - 1),
+                tsteps,
+            )
+        end
+    else
+        # `tsteps ≤ 2` has no interior block, and `_fill_hessian_blocks!` has endpoint
+        # overlap there (at `tsteps == 1` the last-block write lands on block 1), so keep
+        # the materialising path for those to preserve its exact behaviour.
+        Hessian!(sws, lds, y, x_mat)
+        _negate_blocks!(btd, tsteps)
+        logdet_precision = _smooth_finish!(
+            fs,
+            sws,
+            btd,
+            X0,
+            grad_vec,
+            x_mat,
+            view(btd.neg_diag, 1:tsteps),
+            view(btd.neg_sub, 1:(tsteps - 1)),
+            view(btd.neg_super, 1:(tsteps - 1)),
+            tsteps,
+        )
+    end
+
+    # Entropy and symmetrization stay in this method rather than moving into the
+    # barrier: here `T` is pinned by `lds`/`y`/`sws`, so `fs.p_smooth` infers as a
+    # concrete `Array{T,3}`. Inside a standalone generic helper it does not, and
+    # `Symmetrize!` on a slice then resolves to no matching method under JET.
+    fs.entropy = gaussian_entropy_from_logdet(logdet_precision, n_active)
+    @views for i in 1:tsteps
+        Symmetrize!(fs.p_smooth[:, :, i])
+    end
+    return fs
+end
+
+"""
+    _smooth_finish!(fs, sws, btd, X0, grad_vec, x_mat, neg_diag, neg_sub, neg_super,
+                    tsteps) -> logdet_precision
+
+Newton step plus marginal covariances, given the (possibly structured, possibly aliased)
+negated Hessian blocks. Returns the log-determinant of the precision matrix.
+
+Split out of `smooth!` as a function barrier: `smooth!` chooses between dense and
+`BlockDiagonalMatrix` off-diagonals and between aliased and materialised block vectors,
+so the block types are only known dynamically there. Funnelling every combination
+through one call site keeps the `O(tsteps · latent_dim³)` work below fully specialised,
+at the cost of a single dynamic dispatch per trial per E-step.
+"""
+function _smooth_finish!(
+    fs::FilterSmooth{T},
+    sws::SmoothWorkspace{T},
+    btd::BlockTridiagonalWorkspace{T},
+    X0::AbstractVector{T},
+    grad_vec::AbstractVector{T},
+    x_mat::AbstractMatrix{T},
+    neg_diag_v::AbstractVector{<:AbstractMatrix{T}},
+    neg_sub_v::AbstractVector{<:AbstractMatrix{T}},
+    neg_super_v::AbstractVector{<:AbstractMatrix{T}},
+    tsteps::Int,
+) where {T<:Real}
     # Save x_old in fs.x_smooth before we overwrite sws.X₀ with the Newton step.
     fs.x_smooth .= x_mat
 
@@ -432,20 +543,12 @@ function smooth!(
     # `pbsv` which is 30-60× faster than the general block-Thomas code.
     block_tridiagonal_solve_spd!(X0, neg_sub_v, neg_diag_v, neg_super_v, grad_vec, btd)
 
-    step_mat = reshape(X0, D, tsteps)
+    step_mat = reshape(X0, size(x_mat, 1), tsteps)
     fs.x_smooth .-= step_mat
 
-    logdet_precision = block_tridiagonal_inverse_logdet!(
+    return block_tridiagonal_inverse_logdet!(
         fs.p_smooth, fs.p_smooth_tt1, neg_sub_v, neg_diag_v, neg_super_v, btd
     )
-
-    fs.entropy = gaussian_entropy_from_logdet(logdet_precision, n_active)
-
-    @views for i in 1:tsteps
-        Symmetrize!(fs.p_smooth[:, :, i])
-    end
-
-    return fs
 end
 
 # Backward-compatible no-input overload (zero-row ux/uy).
@@ -979,6 +1082,7 @@ function fit!(
     progress::Bool=true,
     latent_inputs::Union{Nothing,AbstractVector{<:AbstractMatrix{T}}}=nothing,
     obs_inputs::Union{Nothing,AbstractVector{<:AbstractMatrix{T}}}=nothing,
+    steady_state_tol::Real=0,
 ) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     tsteps_per_trial = [size(yt, 2) for yt in y]
     latent_inputs = _normalize_multitrial_latent_inputs(
@@ -995,6 +1099,7 @@ function fit!(
         max_iter=max_iter,
         tol=tol,
         progress=progress,
+        steady_state_tol=steady_state_tol,
     )
 end
 
@@ -1006,6 +1111,7 @@ function _fit_tridiag!(
     max_iter::Int=100,
     tol::Float64=1e-6,
     progress::Bool=true,
+    steady_state_tol::Real=0,
 ) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     tsteps_per_trial = [size(yt, 2) for yt in y]
     T_max = maximum(tsteps_per_trial)
@@ -1026,7 +1132,14 @@ function _fit_tridiag!(
     # Only `sws_pool[1]` needs the batched mean-pass buffers (used by the
     # equal-length cov-cache fast path); the other workspaces back the
     # per-trial fallback / @spawn'd tasks and stay at `ntrials = 1`.
-    pool_size = Threads.maxthreadid()
+    #
+    # Cap the pool at the trial count. The consumers already bound themselves by
+    # `min(ntrials, length(sws_pool))`, so workspaces beyond `ntrials` can never be
+    # handed to a task — and each one is `O(T_max · latent_dim²)`, which at
+    # `latent_dim = 16`, `T_max = 10⁴` is hundreds of MiB. A single-trial fit on a
+    # machine where `maxthreadid() > 1` was allocating (and GC-tracking) a second
+    # full workspace it could never use.
+    pool_size = max(1, min(Threads.maxthreadid(), ntrials_total))
     sws_pool = Vector{SmoothWorkspace{T}}(undef, pool_size)
     sws_pool[1] = SmoothWorkspace(
         T,
@@ -1036,10 +1149,19 @@ function _fit_tridiag!(
         ux_dim=ux_dim,
         uy_dim=uy_dim,
         ntrials=ntrials_total,
+        sparse_hessian=false,
+        steady_state_tol=steady_state_tol,
     )
     for i in 2:pool_size
         sws_pool[i] = SmoothWorkspace(
-            T, lds.latent_dim, lds.obs_dim, T_max; ux_dim=ux_dim, uy_dim=uy_dim
+            T,
+            lds.latent_dim,
+            lds.obs_dim,
+            T_max;
+            ux_dim=ux_dim,
+            uy_dim=uy_dim,
+            sparse_hessian=false,
+            steady_state_tol=steady_state_tol,
         )
     end
 
@@ -1104,8 +1226,13 @@ function smooth!(
     y::AbstractVector{<:AbstractMatrix{T}},
 ) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     T_max = maximum(size(yt, 2) for yt in y)
-    npool = Threads.maxthreadid()
-    sws_pool = [SmoothWorkspace(T, lds.latent_dim, lds.obs_dim, T_max) for _ in 1:npool]
+    # Gaussian path: no CSC Hessian mirror needed, and never more workspaces than
+    # trials to hand them to.
+    npool = max(1, min(Threads.maxthreadid(), length(y)))
+    sws_pool = [
+        SmoothWorkspace(T, lds.latent_dim, lds.obs_dim, T_max; sparse_hessian=false) for
+        _ in 1:npool
+    ]
     return smooth!(lds, tfs, y, sws_pool)
 end
 
@@ -1120,7 +1247,7 @@ function joint_loglikelihood(
 }
     tsteps = size(y, 2)
     WT = promote_type(T, YT, XT)
-    ws = SmoothWorkspace(WT, lds.latent_dim, lds.obs_dim, tsteps)
+    ws = SmoothWorkspace(WT, lds.latent_dim, lds.obs_dim, tsteps; sparse_hessian=false)
     compute_smooth_constants!(ws, lds)
     return joint_loglikelihood!(ws, x, lds, y)
 end

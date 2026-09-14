@@ -70,6 +70,7 @@ using ..StateSpaceDynamics:
 import ..StateSpaceDynamics:
     GaussianStateModel,
     LinearDynamicalSystem,
+    state_block_sizes,
     update_A_b!,
     update_Q!,
     update_initial_state_mean!,

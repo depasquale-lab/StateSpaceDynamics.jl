@@ -57,23 +57,46 @@ struct BlockTridiagonalWorkspace{T<:Real}
     # factor on each call, so it gets refilled from the block storage
     # every BT solve.
     Hb::Matrix{T}
+
+    # Convergence tolerance for the steady-state fast path in
+    # `block_tridiagonal_inverse_logdet!`. `<= 0` disables it (exact path).
+    steady_state_tol::T
 end
 
 """
-    BlockTridiagonalWorkspace(::Type{T}, block_size::Int, n_blocks::Int)
+    BlockTridiagonalWorkspace(::Type{T}, block_size::Int, n_blocks::Int;
+                              sparse_hessian::Bool=true)
 
 Construct a preallocated workspace for block tridiagonal operations with the
 given block size (latent dimension) and number of blocks (timesteps).
+
+`sparse_hessian` controls whether the CSC mirror of the Hessian (`H_sparse`
+plus its `nzval_map`) is built. It is only ever read through
+[`block_tridgm!`](@ref), which only the Poisson/PLDS path calls — the Gaussian
+path works from the `H_diag`/`H_sub`/`H_super` block storage directly and never
+touches it. Building it anyway costs `O(n_blocks · block_size²)` memory and a
+`sparse(I, J, V)` assembly: at `block_size = 16`, `n_blocks = 10⁴` that is
+177 MiB resident (118 MiB pattern + 59 MiB index map) and ~0.16 s, per
+workspace. Gaussian callers therefore pass `sparse_hessian=false`; the default
+stays `true` so the PLDS path is unaffected.
 """
 function BlockTridiagonalWorkspace(
-    ::Type{T}, block_size::Int, n_blocks::Int
+    ::Type{T},
+    block_size::Int,
+    n_blocks::Int;
+    sparse_hessian::Bool=true,
+    steady_state_tol::Real=0,
 ) where {T<:Real}
     H_diag = [zeros(T, block_size, block_size) for _ in 1:n_blocks]
     H_sub = [zeros(T, block_size, block_size) for _ in 1:(n_blocks - 1)]
     H_super = [zeros(T, block_size, block_size) for _ in 1:(n_blocks - 1)]
 
-    H_sparse = _build_block_tridiag_pattern(T, block_size, n_blocks)
-    nzval_map = _build_nzval_map(H_sparse, block_size, n_blocks)
+    H_sparse = if sparse_hessian
+        _build_block_tridiag_pattern(T, block_size, n_blocks)
+    else
+        spzeros(T, 0, 0)
+    end
+    nzval_map = sparse_hessian ? _build_nzval_map(H_sparse, block_size, n_blocks) : Int[]
 
     D = [zeros(T, block_size, block_size) for _ in 1:(n_blocks + 1)]
     E = [zeros(T, block_size, block_size) for _ in 1:(n_blocks + 1)]
@@ -90,7 +113,15 @@ function BlockTridiagonalWorkspace(
 
     chol_factors = [zeros(T, block_size, block_size) for _ in 1:n_blocks]
     lu_ipiv = Vector{LinearAlgebra.BlasInt}(undef, block_size)
-    Hb = zeros(T, 2 * block_size, block_size * n_blocks)
+    # Only the `pbsv` fast path in `block_tridiagonal_solve_spd!` reads `Hb`, and it
+    # only fires for BlasFloat eltypes at `block_size ≤ 8`. Outside that window the
+    # buffer is never touched, so don't pay `2·bs × bs·n_blocks` for it (39 MiB at
+    # bs=16, n_blocks=10⁴).
+    Hb = if T <: Union{Float32,Float64} && block_size <= 8
+        zeros(T, 2 * block_size, block_size * n_blocks)
+    else
+        zeros(T, 0, 0)
+    end
 
     return BlockTridiagonalWorkspace{T}(
         block_size,
@@ -114,6 +145,7 @@ function BlockTridiagonalWorkspace(
         chol_factors,
         lu_ipiv,
         Hb,
+        T(steady_state_tol),
     )
 end
 
@@ -390,7 +422,8 @@ function block_tridiagonal_inverse!(
         copyto!(M, B[i])
         mul!(M, Ai, D[i], -one(T), one(T))
         F = lu!(M)
-        ldiv!(D[i + 1], F, Ci)
+        copyto!(D[i + 1], Ci)
+        ldiv!(F, D[i + 1])
     end
 
     # Backward sweep for E
@@ -429,16 +462,41 @@ function block_tridiagonal_inverse!(
 end
 
 """
-    block_tridiagonal_inverse_logdet!(p_smooth, p_smooth_tt1, A, B, C, ws)
+    _relchange(X, Y) -> Real
 
-Compute the block tridiagonal inverse and log-determinant simultaneously.
-Returns the log-determinant of the precision matrix (i.e., logdet of the input matrix).
+Largest elementwise change from `Y` to `X`, relative to `Y`'s own scale:
+`max|X - Y| / max(1, max|Y|)`.
 
-This is more efficient than calling block_tridiagonal_inverse! and gaussian_entropy
-separately, as it computes logdet during the forward sweep without additional
-matrix factorizations.
+Used by the steady-state fast path to test whether a fixed-point recursion has stopped
+moving. The test must be **relative**, not absolute: for an
+[`Somata.AutoRegressiveStateModel`](@ref) the `q_floor` on `Q`'s deterministic lag
+diagonal makes `Q⁻¹` entries `O(10⁴)`, so an absolute threshold on the recursion bears no
+fixed relation to the induced error — measured, it made the error non-monotone in the
+tolerance. Costs `O(bs²)` against the `O(bs³)` factorization it lets us skip.
 """
-function block_tridiagonal_inverse_logdet!(
+function _relchange(X::AbstractMatrix{T}, Y::AbstractMatrix{T}) where {T<:Real}
+    d = zero(T)
+    scale = zero(T)
+    @inbounds @simd for k in eachindex(X, Y)
+        dk = abs(X[k] - Y[k])
+        yk = abs(Y[k])
+        d = ifelse(dk > d, dk, d)
+        scale = ifelse(yk > scale, yk, scale)
+    end
+    return d / max(one(T), scale)
+end
+
+"""
+    _bt_inverse_logdet_exact!(p_smooth, p_smooth_tt1, A, B, C, ws)
+
+Exact block-tridiagonal inverse and log-determinant in one pass. Returns the
+log-determinant of the input (precision) matrix.
+
+Cheaper than `block_tridiagonal_inverse!` plus a separate log-determinant, because the
+forward sweep's Cholesky factors already carry it — no extra factorizations. This is the
+default path of [`block_tridiagonal_inverse_logdet!`](@ref).
+"""
+function _bt_inverse_logdet_exact!(
     p_smooth::AbstractArray{T,3},
     p_smooth_tt1::AbstractArray{T,3},
     A::AbstractVector{<:AbstractMatrix{T}},
@@ -478,7 +536,8 @@ function block_tridiagonal_inverse_logdet!(
             logdet_val += 2 * log(Mi[j, j])
         end
 
-        ldiv!(D[i + 1], F, Ci)
+        copyto!(D[i + 1], Ci)
+        ldiv!(F, D[i + 1])
     end
 
     # Backward sweep — uses `ws.M` as scratch; not cached (per-trial backsubst
@@ -491,7 +550,8 @@ function block_tridiagonal_inverse_logdet!(
         copyto!(M, B[i])
         mul!(M, Ci, E[i + 1], -one(T), one(T))
         F = cholesky!(Symmetric(M, :U))
-        ldiv!(E[i], F, Ai)
+        copyto!(E[i], Ai)
+        ldiv!(F, E[i])
     end
 
     # Diagonal blocks -> p_smooth[:,:,i] via the SPD closed form
@@ -514,6 +574,216 @@ function block_tridiagonal_inverse_logdet!(
     end
 
     return logdet_val
+end
+
+"""
+    _bt_inverse_logdet_steady!(p_smooth, p_smooth_tt1, A, B, C, ws, tol)
+
+Steady-state fast path for [`block_tridiagonal_inverse_logdet!`](@ref). Same result as
+`_bt_inverse_logdet_exact!` up to `tol`, opted into via `ws.steady_state_tol > 0`.
+
+For a **time-invariant** operator the interior blocks are all equal, so both Thomas
+recursions
+
+    D[i+1] = (B[i] - A[i-1]·D[i])⁻¹·C[i]      (forward)
+    E[i]   = (B[i] - C[i]·E[i+1])⁻¹·A[i-1]    (backward)
+
+are stationary fixed-point iterations on the interior, and each converges
+geometrically — typically in tens of steps regardless of `n`. Past convergence every
+interior block shares one Schur complement, hence one Cholesky factor, one log-det
+contribution, one marginal covariance `Σ* = (B - A·D* - C·E*)⁻¹`, and one cross-covariance
+`-E*·Σ*`. This routine detects convergence and then *copies* instead of factorizing,
+turning `O(n·bs³)` into `O(k·bs³ + n·bs²)` for `k ≪ n`.
+
+Convergence is only declared on an interior index whose neighbours are also interior, so
+the two endpoint blocks — which genuinely differ — are always computed exactly. If the
+operator is not time-invariant the tests simply never fire and this degrades to the exact
+path plus an `O(bs²)` comparison per block.
+
+`ws.chol_factors` and `ws.D` are still filled at every index, because
+[`block_tridiagonal_backsubst!`](@ref) reads them per trial; filling them by copy is
+`O(bs²)`, against the `O(bs³)` factorization that is skipped.
+
+`tol` bounds the *relative* change in the recursion, not the error in `p_smooth`. Per
+smoothing pass the induced error tracks it closely — measured on an 8-oscillator
+`T = 10⁴` problem, `tol = 1e-14 … 1e-6` gives covariance error `4e-13 … 4e-5`, and the
+smoothed means are unchanged bit-for-bit because the Newton step comes from the solve,
+which this routine does not touch.
+
+Across *EM iterations* that error can be amplified by an ill-conditioned model. On an
+`AR(5)` bank — whose `q_floor` leaves `Q` near-singular — 25 EM iterations turn a
+`~1e-10` per-pass covariance error into a `~1e-5` relative difference in the final ELBO,
+and the dependence on `tol` stops being monotone. The speedup is still ~2.5×, but callers
+who need bit-reproducible fits, or who are fitting stiff models, should leave this
+disabled (the default).
+"""
+function _bt_inverse_logdet_steady!(
+    p_smooth::AbstractArray{T,3},
+    p_smooth_tt1::AbstractArray{T,3},
+    A::AbstractVector{<:AbstractMatrix{T}},
+    B::AbstractVector{<:AbstractMatrix{T}},
+    C::AbstractVector{<:AbstractMatrix{T}},
+    ws::BlockTridiagonalWorkspace{T},
+    tol::T,
+) where {T<:Real}
+    n = length(B)
+    bs = ws.block_size
+
+    D = ws.D
+    E = ws.E
+    S = ws.S
+    Ibs = ws.Ibs
+    Z = ws.Z
+    chol = ws.chol_factors
+
+    fill!(D[1], zero(T))
+    fill!(E[n + 1], zero(T))
+    logdet_val = zero(T)
+
+    # ---- forward sweep -----------------------------------------------------
+    i_f = 0             # interior index where D reached its fixed point (0 = never)
+    ld_inc = zero(T)    # the shared per-block log-det contribution once steady
+    fwd_hits = 0        # consecutive blocks passing the convergence test
+    for i in 1:n
+        # `i < n` because B[n] is an endpoint block and must be done exactly.
+        if i_f != 0 && i < n
+            copyto!(chol[i], chol[i_f])
+            copyto!(D[i + 1], D[i_f + 1])
+            logdet_val += ld_inc
+            continue
+        end
+
+        Ai = (i == 1) ? Z : A[i - 1]
+        Ci = (i <= length(C)) ? C[i] : Z
+        Mi = chol[i]
+        copyto!(Mi, B[i])
+        mul!(Mi, Ai, D[i], -one(T), one(T))
+        F = cholesky!(Symmetric(Mi, :U))
+
+        inc = zero(T)
+        @inbounds for j in 1:bs
+            inc += 2 * log(Mi[j, j])
+        end
+        logdet_val += inc
+
+        copyto!(D[i + 1], Ci)
+        ldiv!(F, D[i + 1])
+
+        # `3 ≤ i ≤ n-2` keeps both D[i] and D[i+1] products of the *interior* map, so
+        # their agreement really does imply a fixed point of that map. Two consecutive
+        # passes are required: one is not enough to distinguish a converged recursion
+        # from a momentarily slow-moving one.
+        if i_f == 0 && 3 <= i <= n - 2
+            if _relchange(D[i + 1], D[i]) <= tol
+                fwd_hits += 1
+                if fwd_hits >= 2
+                    i_f = i
+                    ld_inc = inc
+                end
+            else
+                fwd_hits = 0
+            end
+        end
+    end
+
+    # ---- backward sweep ----------------------------------------------------
+    M = ws.M
+    i_b = 0             # interior index where E reached its fixed point (0 = never)
+    bwd_hits = 0
+    for i in n:-1:1
+        if i_b != 0 && i > 1
+            copyto!(E[i], E[i_b])
+            continue
+        end
+
+        Ci = (i <= length(C)) ? C[i] : Z
+        Ai = (i == 1) ? Z : A[i - 1]
+        copyto!(M, B[i])
+        mul!(M, Ci, E[i + 1], -one(T), one(T))
+        F = cholesky!(Symmetric(M, :U))
+        copyto!(E[i], Ai)
+        ldiv!(F, E[i])
+
+        if i_b == 0 && 3 <= i <= n - 2
+            if _relchange(E[i], E[i + 1]) <= tol
+                bwd_hits += 1
+                bwd_hits >= 2 && (i_b = i)
+            else
+                bwd_hits = 0
+            end
+        end
+    end
+
+    # ---- marginal covariances ---------------------------------------------
+    # Σᵢ is constant where both D[i] and E[i+1] sit at their steady values and block `i`
+    # is interior.
+    lo = i_f == 0 ? n + 1 : max(i_f + 1, 2)
+    hi = i_b == 0 ? 0 : min(i_b - 1, n - 1)
+    ref = 0
+    for i in 1:n
+        if ref != 0 && lo <= i <= hi
+            copyto!(view(p_smooth, :, :, i), view(p_smooth, :, :, ref))
+            continue
+        end
+
+        Ai = (i == 1) ? Z : A[i - 1]
+        Ci = (i <= length(C)) ? C[i] : Z
+        copyto!(S, B[i])
+        mul!(S, Ai, D[i], -one(T), one(T))
+        mul!(S, Ci, E[i + 1], -one(T), one(T))
+        F = cholesky!(Symmetric(S, :U))
+        @views ldiv!(p_smooth[:, :, i], F, Ibs)
+
+        if ref == 0 && lo <= i <= hi
+            ref = i
+        end
+    end
+
+    # ---- cross-covariances -------------------------------------------------
+    # `-E[i]·Σ_{i-1}` is constant where E[i] is steady and Σ_{i-1} is the steady Σ*.
+    off_lo = ref == 0 ? n + 1 : lo + 1
+    off_hi = (ref == 0 || i_b == 0) ? 0 : min(hi + 1, i_b)
+    off_ref = 0
+    for i in 2:n
+        if off_ref != 0 && off_lo <= i <= off_hi
+            copyto!(view(p_smooth_tt1, :, :, i), view(p_smooth_tt1, :, :, off_ref))
+            continue
+        end
+
+        @views mul!(p_smooth_tt1[:, :, i], E[i], p_smooth[:, :, i - 1])
+        @views p_smooth_tt1[:, :, i] .*= -one(T)
+
+        if off_ref == 0 && off_lo <= i <= off_hi
+            off_ref = i
+        end
+    end
+
+    return logdet_val
+end
+
+"""
+    block_tridiagonal_inverse_logdet!(p_smooth, p_smooth_tt1, A, B, C, ws)
+
+Marginal covariances, cross-covariances and `log|det H|` for the symmetric positive
+definite block-tridiagonal `H` with off-diagonals `A`/`C` and diagonal `B`.
+
+Routes to the exact Thomas recursions, or — when `ws.steady_state_tol > 0` — to
+[`_bt_inverse_logdet_steady!`](@ref), which exploits time-invariance to skip
+factorizations once the recursions converge. The exact path is the default.
+"""
+function block_tridiagonal_inverse_logdet!(
+    p_smooth::AbstractArray{T,3},
+    p_smooth_tt1::AbstractArray{T,3},
+    A::AbstractVector{<:AbstractMatrix{T}},
+    B::AbstractVector{<:AbstractMatrix{T}},
+    C::AbstractVector{<:AbstractMatrix{T}},
+    ws::BlockTridiagonalWorkspace{T},
+) where {T<:Real}
+    tol = ws.steady_state_tol
+    if tol > zero(T)
+        return _bt_inverse_logdet_steady!(p_smooth, p_smooth_tt1, A, B, C, ws, tol)
+    end
+    return _bt_inverse_logdet_exact!(p_smooth, p_smooth_tt1, A, B, C, ws)
 end
 
 """
@@ -852,6 +1122,46 @@ function block_tridiagonal_solve!(
     end
 
     return x
+end
+
+"""
+    UniformBlocks(first, interior, last, n) <: AbstractVector{<:AbstractMatrix}
+
+Read-only block vector for a **time-invariant** block-tridiagonal operator: index `1`
+yields `first`, index `n` yields `last`, and every interior index yields the *same*
+`interior` matrix.
+
+A linear-Gaussian smoother's precision blocks depend on `A`, `Q`, `C`, `R` but not on
+`t`, so of the `3n - 2` blocks only three are distinct — the two endpoint diagonals and
+everything else. Materialising all `n` of them (and then negating all `n`) costs
+`O(n · block_size²)` of pure memory traffic per E-step to re-derive matrices that are
+already in cache: at `n = 10⁴`, `block_size = 16` that is ~60 MiB of writes per
+iteration, which measured at ~21% of Gaussian `smooth!`.
+
+Safe because every consumer — `block_tridiagonal_solve!`,
+`_block_tridiagonal_solve_pbsv!` and `block_tridiagonal_inverse_logdet!` — only ever
+reads these blocks, copying into workspace scratch (`ws.M`, `ws.chol_factors`, `ws.Hb`)
+before factorizing. **Do not pass a `UniformBlocks` to anything that writes through the
+block vector**: the aliasing means a write to one interior index is a write to all.
+"""
+struct UniformBlocks{M<:AbstractMatrix} <: AbstractVector{M}
+    first::M
+    interior::M
+    last::M
+    n::Int
+end
+
+"Uniform block vector whose every entry is `m` (off-diagonals of a time-invariant operator)."
+UniformBlocks(m::AbstractMatrix, n::Int) = UniformBlocks(m, m, m, n)
+
+Base.size(b::UniformBlocks) = (b.n,)
+Base.IndexStyle(::Type{<:UniformBlocks}) = IndexLinear()
+
+@inline function Base.getindex(b::UniformBlocks, i::Int)
+    @boundscheck checkbounds(b, i)
+    i == 1 && return b.first
+    i == b.n && return b.last
+    return b.interior
 end
 
 """

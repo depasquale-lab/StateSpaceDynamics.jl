@@ -213,6 +213,84 @@ function _initialize_td_sufficient_statistics(
 end
 
 """
+    _accum_smooth_cov_sums!(sum_cov_all, sum_cov_prev, sum_cov_next, sum_xcov,
+                            p_smooth, p_smooth_tt1, T_n)
+
+Accumulate the four smoothed-covariance sums the M-step consumes:
+
+    sum_cov_all  += Σ_{t=1..T_n}   p_smooth[:, :, t]
+    sum_cov_prev += Σ_{t=1..T_n-1} p_smooth[:, :, t]
+    sum_cov_next += Σ_{t=2..T_n}   p_smooth[:, :, t]
+    sum_xcov     += Σ_{t=2..T_n}   p_smooth_tt1[:, :, t]
+
+The three `p_smooth` sums differ only in whether the first and/or last slice is
+included, so all three are accumulated from a *single* load of each slice instead of
+in three separate passes. `p_smooth` is `(D, D, T_n)`; at `T_n = 10⁴`, `D = 16` that
+is 20 MiB, far past L2, so the redundant passes were paying full memory bandwidth to
+re-read data already in registers. The endpoint cases are peeled out of the loop so
+the inner kernel stays branch-free and vectorizable.
+
+The `t` ordering of every individual accumulator is unchanged, so results are
+bit-identical to the three-pass version — this is a memory-traffic optimization, not
+a reassociation.
+"""
+function _accum_smooth_cov_sums!(
+    sum_cov_all::Matrix{T},
+    sum_cov_prev::Matrix{T},
+    sum_cov_next::Matrix{T},
+    sum_xcov::Matrix{T},
+    p_smooth::Array{T,3},
+    p_smooth_tt1::Array{T,3},
+    T_n::Int,
+) where {T<:Real}
+    T_n >= 1 || return nothing
+    DD = size(p_smooth, 1) * size(p_smooth, 2)
+
+    # Flatten each D×D slice to a column so the inner loop is a unit-stride reduction.
+    pv = reshape(p_smooth, DD, :)
+    xv = reshape(p_smooth_tt1, DD, :)
+    all_v = reshape(sum_cov_all, DD)
+    prev_v = reshape(sum_cov_prev, DD)
+    next_v = reshape(sum_cov_next, DD)
+    xcov_v = reshape(sum_xcov, DD)
+
+    @inbounds begin
+        # t = 1 — in `all`, and in `prev` whenever there is a later step.
+        @simd for k in 1:DD
+            all_v[k] += pv[k, 1]
+        end
+        if T_n > 1
+            @simd for k in 1:DD
+                prev_v[k] += pv[k, 1]
+            end
+        end
+
+        # Interior — every accumulator takes this slice.
+        for t in 2:(T_n - 1)
+            @simd for k in 1:DD
+                v = pv[k, t]
+                all_v[k] += v
+                prev_v[k] += v
+                next_v[k] += v
+                xcov_v[k] += xv[k, t]
+            end
+        end
+
+        # t = T_n — in `all`, `next` and `xcov`, but not `prev`.
+        if T_n > 1
+            @simd for k in 1:DD
+                v = pv[k, T_n]
+                all_v[k] += v
+                next_v[k] += v
+                xcov_v[k] += xv[k, T_n]
+            end
+        end
+    end
+
+    return nothing
+end
+
+"""
     _aggregate_td_suff_stats!(suf, tfs, lds, ux_seq, uy_seq, sws)
 
 Aggregate per-trial smoother output (`x_smooth`, `p_smooth`, `p_smooth_tt1`)
@@ -282,16 +360,15 @@ function _aggregate_td_suff_stats!(
         T_shared = size(fs1.x_smooth, 2)
         p_smooth1 = fs1.p_smooth::Array{T,3}
         p_smooth_tt11 = fs1.p_smooth_tt1::Array{T,3}
-        @views for t in 1:T_shared
-            sum_cov_all .+= p_smooth1[:, :, t]
-            if t < T_shared
-                sum_cov_prev .+= p_smooth1[:, :, t]
-            end
-            if t > 1
-                sum_cov_next .+= p_smooth1[:, :, t]
-                sum_xcov .+= p_smooth_tt11[:, :, t]
-            end
-        end
+        _accum_smooth_cov_sums!(
+            sum_cov_all,
+            sum_cov_prev,
+            sum_cov_next,
+            sum_xcov,
+            p_smooth1,
+            p_smooth_tt11,
+            T_shared,
+        )
         # Scale to total across N trials.
         N_T = T(ntrials)
         sum_cov_all .*= N_T
@@ -309,16 +386,15 @@ function _aggregate_td_suff_stats!(
 
         # Per-trial cov sums when not on the cov-cache fast path.
         if !cov_cache
-            @views for t in 1:T_n
-                sum_cov_all .+= p_smooth[:, :, t]
-                if t < T_n
-                    sum_cov_prev .+= p_smooth[:, :, t]
-                end
-                if t > 1
-                    sum_cov_next .+= p_smooth[:, :, t]
-                    sum_xcov .+= p_smooth_tt1[:, :, t]
-                end
-            end
+            _accum_smooth_cov_sums!(
+                sum_cov_all,
+                sum_cov_prev,
+                sum_cov_next,
+                sum_xcov,
+                p_smooth,
+                p_smooth_tt1,
+                T_n,
+            )
         end
 
         # init_xy[1, :] += x[:, 1];   init_yy += x[:, 1] x[:, 1]'

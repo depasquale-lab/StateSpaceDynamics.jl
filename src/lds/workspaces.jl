@@ -147,7 +147,6 @@ struct SmoothWorkspace{T<:Real}
     X₀::Vector{T}             # Vectorized latent path (latent_dim * tsteps)
     grad_buf::Matrix{T}       # Gradient output buffer (latent_dim × tsteps)
     grad_vec::Vector{T}       # Vectorized gradient for TwiceDifferentiable (latent_dim * tsteps)
-    initial_h::SparseMatrixCSC{T,Int}  # Sparse Hessian (avoid copy each iteration)
 
     # Gradient temp vectors
     dxt::Vector{T}            # (latent_dim,)
@@ -273,6 +272,12 @@ Construct a preallocated `SmoothWorkspace` for the full LDS EM pipeline.
 - `ntrials` sizes the batched mean-pass buffers used by the equal-length
   cov-cache fast path. Default 1 (effectively empty). Only `sws_pool[1]` at
   fit entry needs the real `ntrials`; the rest of the pool keeps the default.
+- `sparse_hessian` forwards to [`BlockTridiagonalWorkspace`](@ref). Pass `false`
+  on Gaussian paths, which never read the CSC Hessian mirror; the Poisson/PLDS
+  path needs the default `true` because `block_tridgm!` writes into it.
+- `steady_state_tol` forwards to [`BlockTridiagonalWorkspace`](@ref), opting the
+  smoother's covariance pass into the steady-state fast path. `0` (default) keeps
+  the exact recursions.
 
 Either of `ux_dim` / `uy_dim` being zero (the default) means no inputs — buffers
 fit `[A b]` and/or `[C d]` only.
@@ -285,8 +290,16 @@ function SmoothWorkspace(
     ux_dim::Int=0,
     uy_dim::Int=0,
     ntrials::Int=1,
+    sparse_hessian::Bool=true,
+    steady_state_tol::Real=0,
 ) where {T<:Real}
-    btd = BlockTridiagonalWorkspace(T, latent_dim, tsteps)
+    btd = BlockTridiagonalWorkspace(
+        T,
+        latent_dim,
+        tsteps;
+        sparse_hessian=sparse_hessian,
+        steady_state_tol=steady_state_tol,
+    )
 
     # Placeholder PDMats — rewrapped at the start of every E-step
     # by `compute_smooth_constants!`.
@@ -310,7 +323,6 @@ function SmoothWorkspace(
     X₀ = zeros(T, latent_dim * tsteps)
     grad_buf = zeros(T, latent_dim, tsteps)
     grad_vec = zeros(T, latent_dim * tsteps)
-    initial_h = copy(btd.H_sparse)
 
     # Gradient temp vectors
     dxt = zeros(T, latent_dim)
@@ -422,7 +434,6 @@ function SmoothWorkspace(
         X₀,
         grad_buf,
         grad_vec,
-        initial_h,
         dxt,
         dxt_next,
         dyt,
@@ -812,7 +823,6 @@ struct SLDSSmoothWorkspace{T<:Real}
     X₀::Vector{T}
     grad_buf::Matrix{T}
     grad_vec::Vector{T}
-    initial_h::SparseMatrixCSC{T,Int}
 
     # Poisson temporaries (shared)
     z::Vector{T}   # obs_dim
@@ -844,7 +854,6 @@ function SLDSSmoothWorkspace(::Type{T}, slds::SLDS, tsteps::Int) where {T<:Real}
     X₀ = zeros(T, latent_dim * tsteps)
     grad_buf = zeros(T, latent_dim, tsteps)
     grad_vec = zeros(T, latent_dim * tsteps)
-    initial_h = copy(btd.H_sparse)
 
     z = zeros(T, obs_dim)
     λ = zeros(T, obs_dim)
@@ -866,7 +875,6 @@ function SLDSSmoothWorkspace(::Type{T}, slds::SLDS, tsteps::Int) where {T<:Real}
         X₀,
         grad_buf,
         grad_vec,
-        initial_h,
         z,
         λ,
         dxt,

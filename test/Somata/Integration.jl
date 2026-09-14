@@ -523,3 +523,104 @@ function test_structured_inputs_refused()
     end
     return nothing
 end
+
+# ---------------------------------------------------------------------------
+# Structured off-diagonal blocks and the steady-state smoother
+# ---------------------------------------------------------------------------
+
+"""
+    test_structured_state_block_sizes()
+
+The smoother takes `state_block_sizes` on trust to skip structurally-zero work, so the
+claim has to actually hold: `A`, `Q` and `Q⁻¹A` must all be block-diagonal with the
+advertised block sizes, for both structured families — and a plain `GaussianStateModel`
+must advertise no structure at all.
+"""
+function test_structured_state_block_sizes()
+    fs = 100.0
+    cases = Any[
+        Somata.OscillatorStateModel(; a=[0.98, 0.95, 0.9], freq=[5.0, 12.0, 25.0], σ²=[1.0, 2.0, 0.5], fs=fs) => [
+            2, 2, 2
+        ],
+        Somata.AutoRegressiveStateModel(; coeff=[[0.5, -0.2], [0.9, -0.3, 0.1]], σ²=[1.0, 2.0]) => [
+            2, 3
+        ],
+    ]
+
+    for (sm, expected) in cases
+        bs = SSD.state_block_sizes(sm)
+        @test bs == expected
+        @test sum(bs) == size(sm.A, 1)
+        @test SSD.is_block_diagonal(sm.A, bs; atol=0)
+        @test SSD.is_block_diagonal(sm.Q, bs; atol=0)
+        # The off-diagonal precision blocks are ∓Q⁻¹A; this is the structure the
+        # smoother actually exploits.
+        @test SSD.is_block_diagonal(sm.Q \ sm.A, bs; atol=1e-10)
+    end
+
+    # No structure claimed for the unstructured model.
+    gsm = GaussianStateModel(;
+        A=[0.9 0.1; 0.0 0.8],
+        Q=Matrix(0.5I, 2, 2),
+        b=zeros(2),
+        x0=zeros(2),
+        P0=Matrix(1.0I, 2, 2),
+    )
+    @test SSD.state_block_sizes(gsm) === nothing
+    return nothing
+end
+
+"""
+    test_structured_steady_state_fit()
+
+`fit!(...; steady_state_tol=τ)` must track the exact fit closely on an oscillator model,
+and must leave the Newton step (hence `x_smooth`) untouched — the fast path only replaces
+the covariance/log-det pass.
+"""
+function test_structured_steady_state_fit()
+    rng = MersenneTwister(4242)
+    fs = 100.0
+    osc = Somata.OscillatorStateModel(;
+        a=[0.99, 0.97], freq=[8.0, 22.0], σ²=[1.0, 1.0], fs=fs
+    )
+    lds = LinearDynamicalSystem(osc; R=0.5)
+    _, y = rand(rng, lds, [1500])
+
+    guess = LinearDynamicalSystem(
+        Somata.OscillatorStateModel(;
+            a=[0.95, 0.93], freq=[6.0, 25.0], σ²=[1.5, 1.5], fs=fs
+        );
+        R=0.8,
+    )
+
+    e_exact = StateSpaceDynamics.fit!(
+        deepcopy(guess), y; max_iter=20, tol=0.0, progress=false
+    )
+    e_steady = StateSpaceDynamics.fit!(
+        deepcopy(guess), y; max_iter=20, tol=0.0, progress=false, steady_state_tol=1e-12
+    )
+
+    @test length(e_exact) == length(e_steady) == 20
+    @test isapprox(last(e_steady), last(e_exact); rtol=1e-6)
+    # Monotone ELBO is the property that matters downstream; the fast path must keep it.
+    @test all(diff(e_steady) .>= -1e-6 * abs(last(e_steady)))
+
+    # A single smoothing pass: the Newton step is computed from the solve, which the
+    # steady-state path does not touch, so the smoothed means must be bit-identical.
+    tsteps = size(y[1], 2)
+    D, p = guess.latent_dim, guess.obs_dim
+    fs_ex = SSD.initialize_FilterSmooth(guess, tsteps)
+    ws_ex = SSD.SmoothWorkspace(Float64, D, p, tsteps; sparse_hessian=false)
+    SSD.smooth!(guess, fs_ex, y[1], ws_ex)
+
+    fs_st = SSD.initialize_FilterSmooth(guess, tsteps)
+    ws_st = SSD.SmoothWorkspace(
+        Float64, D, p, tsteps; sparse_hessian=false, steady_state_tol=1e-12
+    )
+    SSD.smooth!(guess, fs_st, y[1], ws_st)
+
+    @test fs_st.x_smooth == fs_ex.x_smooth
+    @test isapprox(fs_st.p_smooth, fs_ex.p_smooth; rtol=1e-8, atol=1e-14)
+    @test isapprox(fs_st.entropy, fs_ex.entropy; rtol=1e-8)
+    return nothing
+end

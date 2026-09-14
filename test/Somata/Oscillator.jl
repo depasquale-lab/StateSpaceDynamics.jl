@@ -561,8 +561,8 @@ function test_osc_theoretical_spectrum()
     osc = OscillatorStateModel(; a=[0.99, 0.97], freq=[6.0, 22.0], σ²=[1.0, 0.5], fs=fs)
     f, h = theoretical_spectrum(osc)
 
-    @test length(f) == 4096
-    @test size(h) == (4096, 2)
+    @test length(f) == 4097
+    @test size(h) == (4097, 2)
     @test first(f) == 0.0
     @test last(f) ≈ fs / 2
     @test all(isfinite, h)
@@ -584,10 +584,22 @@ function test_osc_theoretical_spectrum()
     _, hb = theoretical_spectrum(broad)
     @test maximum(hs) / median(hs) > maximum(hb) / median(hb)
 
+    # A model with no `fs` warns about the units rather than erroring, and falls back to
+    # fs = 1.0 — so the grid runs 0 to the normalized Nyquist of 0.5 cycles/sample.
+    osc_nofs = OscillatorStateModel(; a=[0.9], ω=[0.5], σ²=[1.0])
+    f_norm, h_norm = @test_logs (:warn,) match_mode = :any theoretical_spectrum(osc_nofs)
+    @test first(f_norm) == 0.0
+    @test last(f_norm) ≈ 0.5
+    @test size(h_norm) == (4097, 1)
+    @test all(isfinite, h_norm)
+
+    # Supplying `fs` explicitly is the documented fix and must stay quiet — including
+    # `fs=1.0`, which is a deliberate request for the normalized axis.
+    @test_logs theoretical_spectrum(osc_nofs; fs=fs)
+    @test_logs theoretical_spectrum(osc_nofs; fs=1.0)
+    @test theoretical_spectrum(osc_nofs; fs=1.0)[1] ≈ f_norm
+
     # Errors
-    @test_throws ArgumentError theoretical_spectrum(
-        OscillatorStateModel(; a=[0.9], ω=[0.5], σ²=[1.0]),     # no fs
-    )
     @test_throws ArgumentError theoretical_spectrum(osc; nfreq=1)
     return nothing
 end
@@ -597,8 +609,8 @@ function test_osc_theoretical_phase()
     osc = OscillatorStateModel(; a=[0.99], freq=[10.0], σ²=[1.0], fs=fs)
     rads, phase = theoretical_phase(osc)
 
-    @test length(rads) == 1000
-    @test size(phase) == (1000, 1)
+    @test length(rads) == 4097
+    @test size(phase) == (4097, 1)
     @test first(rads) ≈ -π
     @test last(rads) ≈ π
     @test all(isfinite, phase)

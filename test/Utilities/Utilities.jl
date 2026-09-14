@@ -258,3 +258,167 @@ function test_info_update()
     @test eltype(c32.M) == Float32
     @test eltype(StateSpaceDynamics.CovUpdateCache(2).M) == Float64
 end
+
+"""
+    test_block_diagonal_matrix()
+
+`BlockDiagonalMatrix` must agree with the dense matrix it represents, for every
+operation the block-tridiagonal smoother performs on an off-diagonal block.
+"""
+function test_block_diagonal_matrix()
+    rng = StableRNG(20250914)
+    for blk in ([2, 2, 2], [2, 3, 2], [4], [1, 1, 1, 1], [5, 5])
+        n = sum(blk)
+        dense = zeros(n, n)
+        at = 0
+        for b in blk
+            dense[(at + 1):(at + b), (at + 1):(at + b)] .= randn(rng, b, b)
+            at += b
+        end
+
+        bd = SSD.block_diagonal_from_dense!(SSD.BlockDiagonalMatrix(Float64, blk), dense)
+
+        @test size(bd) == (n, n)
+        @test SSD.is_block_diagonal(dense, blk)
+        # Every entry, including the structural zeros.
+        @test all(bd[i, j] == dense[i, j] for i in 1:n, j in 1:n)
+        @test copyto!(zeros(n, n), bd) == dense
+
+        # `mul!` against a matrix, over the (α, β) combinations the smoother uses.
+        X = randn(rng, n, 3)
+        for (α, β) in ((1.0, 0.0), (-1.0, 1.0), (2.5, -0.5))
+            Y1 = fill(0.25, n, 3)
+            Y2 = copy(Y1)
+            mul!(Y1, bd, X, α, β)
+            mul!(Y2, dense, X, α, β)
+            @test isapprox(Y1, Y2; atol=1e-12, rtol=0)
+        end
+        # 3-arg form.
+        @test isapprox(mul!(zeros(n, 3), bd, X), dense * X; atol=1e-12, rtol=0)
+
+        # `mul!` against a vector.
+        v = randn(rng, n)
+        for (α, β) in ((1.0, 0.0), (-1.0, 1.0))
+            y1 = fill(0.5, n)
+            y2 = copy(y1)
+            mul!(y1, bd, v, α, β)
+            mul!(y2, dense, v, α, β)
+            @test isapprox(y1, y2; atol=1e-12, rtol=0)
+        end
+        @test isapprox(mul!(zeros(n), bd, v), dense * v; atol=1e-12, rtol=0)
+    end
+
+    # A matrix with off-block mass is not block-diagonal, and `is_block_diagonal`
+    # respects its tolerance.
+    M = Matrix{Float64}(I, 4, 4)
+    M[1, 3] = 1e-9
+    @test !SSD.is_block_diagonal(M, [2, 2])
+    @test SSD.is_block_diagonal(M, [2, 2]; atol=1e-8)
+    @test SSD.is_block_diagonal(M, [4])
+
+    # Non-square blocks are rejected rather than silently mis-indexed.
+    @test_throws ArgumentError SSD.BlockDiagonalMatrix([randn(2, 3)])
+    return nothing
+end
+
+"""
+    test_block_tridiagonal_steady_state()
+
+The steady-state fast path must reproduce the exact recursions to within its tolerance
+on a time-invariant operator, and must fall back cleanly when the operator varies or is
+too short to have an interior.
+"""
+function test_block_tridiagonal_steady_state()
+    rng = StableRNG(20250915)
+    bs, n = 3, 400
+
+    # Time-invariant SPD block-tridiagonal: constant interior, distinct endpoints.
+    core = randn(rng, bs, bs)
+    Bint = core * core' + 6I
+    off = 0.25 .* randn(rng, bs, bs)
+    Bfirst = Bint + 0.5I
+    Blast = Bint + 0.25I
+
+    diag_blocks = [i == 1 ? Bfirst : (i == n ? Blast : Bint) for i in 1:n]
+    sub = [copy(off) for _ in 1:(n - 1)]
+    sup = [collect(off') for _ in 1:(n - 1)]
+
+    p_ex = zeros(bs, bs, n)
+    x_ex = zeros(bs, bs, n)
+    ws_ex = SSD.BlockTridiagonalWorkspace(Float64, bs, n; sparse_hessian=false)
+    ld_ex = SSD.block_tridiagonal_inverse_logdet!(p_ex, x_ex, sub, diag_blocks, sup, ws_ex)
+
+    for tol in (1e-14, 1e-10)
+        p_st = zeros(bs, bs, n)
+        x_st = zeros(bs, bs, n)
+        ws_st = SSD.BlockTridiagonalWorkspace(
+            Float64, bs, n; sparse_hessian=false, steady_state_tol=tol
+        )
+        ld_st = SSD.block_tridiagonal_inverse_logdet!(
+            p_st, x_st, sub, diag_blocks, sup, ws_st
+        )
+        # Relative agreement, scaled by the tolerance actually requested.
+        @test isapprox(ld_st, ld_ex; rtol=1e3 * tol)
+        @test isapprox(p_st, p_ex; rtol=1e3 * tol, atol=1e-12)
+        @test isapprox(x_st, x_ex; rtol=1e3 * tol, atol=1e-12)
+    end
+
+    # A genuinely time-varying operator must never trigger the reuse branch, so the
+    # steady path has to agree with the exact one to machine precision.
+    varying = [Bint + (0.01 * i) * I for i in 1:n]
+    p_a = zeros(bs, bs, n)
+    x_a = zeros(bs, bs, n)
+    p_b = zeros(bs, bs, n)
+    x_b = zeros(bs, bs, n)
+    ws_a = SSD.BlockTridiagonalWorkspace(Float64, bs, n; sparse_hessian=false)
+    ws_b = SSD.BlockTridiagonalWorkspace(
+        Float64, bs, n; sparse_hessian=false, steady_state_tol=1e-12
+    )
+    ld_a = SSD.block_tridiagonal_inverse_logdet!(p_a, x_a, sub, varying, sup, ws_a)
+    ld_b = SSD.block_tridiagonal_inverse_logdet!(p_b, x_b, sub, varying, sup, ws_b)
+    @test ld_a ≈ ld_b
+    @test isapprox(p_a, p_b; atol=1e-10, rtol=0)
+
+    # Degenerate lengths have no interior block to reuse.
+    for nn in (1, 2, 3, 4)
+        db = [Bint + 0.1 * i * I for i in 1:nn]
+        sb = [copy(off) for _ in 1:(nn - 1)]
+        sp = [collect(off') for _ in 1:(nn - 1)]
+        p1 = zeros(bs, bs, nn)
+        x1 = zeros(bs, bs, nn)
+        p2 = zeros(bs, bs, nn)
+        x2 = zeros(bs, bs, nn)
+        w1 = SSD.BlockTridiagonalWorkspace(Float64, bs, nn; sparse_hessian=false)
+        w2 = SSD.BlockTridiagonalWorkspace(
+            Float64, bs, nn; sparse_hessian=false, steady_state_tol=1e-12
+        )
+        l1 = SSD.block_tridiagonal_inverse_logdet!(p1, x1, sb, db, sp, w1)
+        l2 = SSD.block_tridiagonal_inverse_logdet!(p2, x2, sb, db, sp, w2)
+        @test l1 ≈ l2
+        @test isapprox(p1, p2; atol=1e-10, rtol=0)
+    end
+    return nothing
+end
+
+"""
+    test_uniform_blocks()
+
+`UniformBlocks` must behave as the materialised block vector it stands in for.
+"""
+function test_uniform_blocks()
+    a, b, c = fill(1.0, 2, 2), fill(2.0, 2, 2), fill(3.0, 2, 2)
+    u = SSD.UniformBlocks(a, b, c, 5)
+    @test length(u) == 5
+    @test size(u) == (5,)
+    @test u[1] === a
+    @test u[5] === c
+    @test all(u[i] === b for i in 2:4)
+    @test collect(u) == [a, b, b, b, c]
+    @test_throws BoundsError u[6]
+
+    # Uniform (off-diagonal) form: every entry is the same matrix.
+    v = SSD.UniformBlocks(a, 3)
+    @test length(v) == 3
+    @test all(v[i] === a for i in 1:3)
+    return nothing
+end

@@ -145,6 +145,11 @@ end
 
 ncomps(sm::OscillatorStateModel) = length(sm.a)
 
+# Each oscillator owns a 2×2 damped-rotation block of `A` and an isotropic 2×2 block of
+# `Q`, and the oscillators are dynamically independent — so `Q⁻¹A` is block-diagonal with
+# 2×2 blocks. Lets the smoother skip the off-block zeros; see `state_block_sizes`.
+state_block_sizes(sm::OscillatorStateModel) = fill(2, ncomps(sm))
+
 """
     oscillator_frequencies(osc) -> Vector
 
@@ -695,7 +700,7 @@ function _matsuda_spectral_coeffs(a::T, ω::T, σ²::T) where {T<:Real}
 end
 
 """
-    theoretical_spectrum(osc; fs=osc.fs, nfreq=4097) -> (f_hz, h)
+    theoretical_spectrum(osc; fs=nothing, nfreq=4097) -> (f_hz, h)
 
 Closed-form one-sided power spectral density of each oscillator in `osc`
 (Matsuda & Komaki 2017).
@@ -709,7 +714,10 @@ Spectra are normalized per time point but *not* by the sampling frequency, match
 somata's convention so the values line up with its multitaper estimates.
 
 # Keywords
-- `fs`: sampling frequency in Hz. Defaults to `osc.fs`, which must then be set.
+- `fs`: sampling frequency in Hz. Defaults to `osc.fs`; if that is also unset, falls back
+    to `1.0` and **warns**, because the grid is then in cycles/sample (Nyquist `0.5`)
+    rather than in hertz. Pass `fs` explicitly to silence it — including `fs=1.0` when a
+    normalized-frequency axis is what you want.
 - `nfreq`: number of points on the frequency grid.
 
 # Example
@@ -720,30 +728,45 @@ f[argmax(h[:, 1])]   # ≈ 10.0 Hz
 ```
 """
 function theoretical_spectrum(
-    osc::OscillatorStateModel{T}; fs=osc.fs, nfreq::Int=4097
+    osc::OscillatorStateModel{T}; fs=nothing, nfreq::Int=4097
 ) where {T}
-    fs === nothing && throw(
-        ArgumentError("`fs` is not set on this model; pass `fs=` to compute a spectrum")
-    )
     nfreq > 1 || throw(ArgumentError("`nfreq` must be at least 2, got $nfreq"))
-    fs_T = T(fs)
+
+    # `fs` defaults to the model's, then to 1.0. The `fs === nothing` test — rather than
+    # checking the resolved value against 1.0 — is what keeps the warning off callers who
+    # deliberately passed a sampling frequency (including `fs=1.0`) for an `fs`-less model.
+    if fs === nothing && osc.fs === nothing
+        @warn "`OscillatorStateModel` has no `fs`, so `theoretical_spectrum` is using " *
+            "fs = 1.0: the returned grid is in cycles/sample (Nyquist 0.5), not hertz. " *
+            "Pass `fs=` to set the sampling frequency, or `fs=1.0` to silence this."
+    end
+    fs_T = T(something(fs, osc.fs, 1.0))
 
     f_hz = collect(range(zero(T), fs_T / 2; length=nfreq))
-    ncomp = ncomps(osc)
-    h = Matrix{T}(undef, nfreq, ncomp)
+    # Per-oscillator coefficients as rows, so broadcasting them against the length-`nfreq`
+    # column `z` fills the whole `nfreq × ncomp` result in one fused pass.
+    v, bcoef, two_a_cos, a² = _matsuda_spectral_rows(osc)
+    z = cis.(T(2) * T(π) .* f_hz ./ fs_T)
 
-    for i in 1:ncomp
-        a_i, ω_i, σ²_i = osc.a[i], osc.ω[i], osc.σ²[i]
-        v, bcoef = _matsuda_spectral_coeffs(a_i, ω_i, σ²_i)
-        two_a_cos = T(2) * a_i * cos(ω_i)
-        for (k, f) in enumerate(f_hz)
-            z = cis(T(2) * T(π) * f / fs_T)
-            num = abs2(one(T) + bcoef * z)
-            den = abs2(one(T) - two_a_cos * z + a_i^2 * z^2)
-            h[k, i] = T(2) * v * num / den
-        end
-    end
+    h = @. T(2) * v * abs2(one(T) + bcoef * z) / abs2(one(T) - two_a_cos * z + a² * z^2)
     return f_hz, h
+end
+
+"""
+    _matsuda_spectral_rows(osc) -> (v, bcoef, two_a_cos, a²)
+
+The per-oscillator spectral coefficients of `osc`, each shaped `1 × ncomp`.
+
+Row vectors so that broadcasting against a length-`nfreq` frequency column produces the
+`nfreq × ncomp` spectrum (or phase) matrix directly, without a nested loop.
+"""
+function _matsuda_spectral_rows(osc::OscillatorStateModel{T}) where {T}
+    coeffs = _matsuda_spectral_coeffs.(osc.a, osc.ω, osc.σ²)
+    v = permutedims(first.(coeffs))
+    bcoef = permutedims(last.(coeffs))
+    two_a_cos = permutedims(T(2) .* osc.a .* cos.(osc.ω))
+    a² = permutedims(osc.a .^ 2)
+    return v, bcoef, two_a_cos, a²
 end
 
 """
@@ -759,19 +782,12 @@ phase of the complex spectral factor
 function theoretical_phase(osc::OscillatorStateModel{T}; nfreq::Int=4097) where {T}
     nfreq > 1 || throw(ArgumentError("`nfreq` must be at least 2, got $nfreq"))
     rads = collect(range(-T(π), T(π); length=nfreq))
-    ncomp = ncomps(osc)
-    phase = Matrix{T}(undef, nfreq, ncomp)
+    _, bcoef, two_a_cos, a² = _matsuda_spectral_rows(osc)
+    z = cis.(.-rads)
 
-    for i in 1:ncomp
-        a_i, ω_i, σ²_i = osc.a[i], osc.ω[i], osc.σ²[i]
-        _, bcoef = _matsuda_spectral_coeffs(a_i, ω_i, σ²_i)
-        two_a_cos = T(2) * a_i * cos(ω_i)
-        for (k, r) in enumerate(rads)
-            z = cis(-r)
-            spec = (one(T) + bcoef * z) / (one(T) - two_a_cos * z + a_i^2 * z^2)
-            phase[k, i] = atan(imag(spec), real(spec))
-        end
-    end
+    # `angle` is `atan(imag, real)` applied to a single value, so the complex quotient
+    # fuses into one pass and never materialises an `nfreq × ncomp` complex array.
+    phase = @. angle((one(T) + bcoef * z) / (one(T) - two_a_cos * z + a² * z^2))
     return rads, phase
 end
 

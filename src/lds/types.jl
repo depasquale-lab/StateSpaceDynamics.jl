@@ -42,6 +42,25 @@ Consequently a constrained model only needs to provide its own
 abstract type AbstractLinearGaussianStateModel{T<:Real} <: AbstractStateModel{T} end
 
 """
+    state_block_sizes(sm::AbstractLinearGaussianStateModel) -> Union{Nothing,Vector{Int}}
+
+Sizes of the independent diagonal blocks of the state model's `A` and `Q`, or `nothing`
+when the model has no such structure.
+
+This is the hook that lets the smoother skip structurally-zero work. When a model's
+components are dynamically independent — `Somata.OscillatorStateModel` (one 2×2
+damped-rotation block per oscillator) and `Somata.AutoRegressiveStateModel` (one
+companion block per component) — both `A` and `Q` are block-diagonal with these sizes, so
+the off-diagonal precision blocks `∓Q⁻¹A` are too, and can be carried as a
+[`BlockDiagonalMatrix`](@ref) instead of a dense matrix that is mostly zeros.
+
+Returning `nothing` (the default, and what [`GaussianStateModel`](@ref) does) keeps the
+fully dense path. Implementations must guarantee the claimed structure: the smoother
+takes it on trust, and `is_block_diagonal` is the check to use in tests.
+"""
+state_block_sizes(::AbstractLinearGaussianStateModel) = nothing
+
+"""
     AbstractObservationModel{T<:Real}
 
 Abstract supertype for observation (emission) models of a

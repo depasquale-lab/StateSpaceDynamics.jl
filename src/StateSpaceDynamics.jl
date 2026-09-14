@@ -23,6 +23,7 @@ using Base: show
 # Model-agnostic numerical kernels (no package types — reusable primitives).
 include("numerics/linalg.jl")
 include("numerics/optimization.jl")        # line search + Newton
+include("numerics/block_diagonal.jl")      # structured off-diagonal precision blocks
 include("numerics/block_tridiagonal.jl")   # BTD workspace + solver/inverse
 include("numerics/cov_update.jl")          # info_update! + CovUpdateCache
 
