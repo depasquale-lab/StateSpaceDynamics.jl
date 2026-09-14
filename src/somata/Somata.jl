@@ -53,7 +53,7 @@ https://doi.org/10.1162/NECO_a_00916
 # License notice
 This code is a port of software under a different license from the rest of the package
 (BSD 3-Clause Clear, Copyright (c) 2024 Patrick L. Purdon — full text in
-`src/somata/LICENSE`), so an attribution notice is printed to `stdout` the first time
+`src/somata/LICENSE`), so an attribution notice is logged with `@info` the first time
 anything here is used, once per session. Silence it with
 
 ```julia
@@ -115,7 +115,8 @@ export anderson_darling, diagnose_residuals
 Upstream attribution notice
 
 The models here are ported from somata, which is under a different license from the rest
-of the package, so using them prints a one-time notice crediting the upstream project.
+of the package, so using them emits a one-time `@info` notice crediting the upstream
+project.
 
 The notice fires on *first use* rather than on module load. Julia runs a submodule's
 `__init__` when the containing package is loaded and offers no hook for
@@ -126,11 +127,10 @@ points call `_license_notice_once`.
 =============================================================================#
 
 const _SOMATA_LICENSE_NOTICE = """
-[StateSpaceDynamics.Somata] Oscillator and AR(p) models ported from somata
-  (https://github.com/mh105/somata) — BSD 3-Clause Clear License, Copyright (c) 2024
-  Patrick L. Purdon. Full text: src/somata/LICENSE.
-  Silence this notice with ENV["SSD_SOMATA_QUIET"] = "1".
-"""
+StateSpaceDynamics.Somata: oscillator and AR(p) models ported from somata
+(https://github.com/mh105/somata) — BSD 3-Clause Clear License, Copyright (c) 2024
+Patrick L. Purdon. Full text: src/somata/LICENSE.
+Silence this notice with ENV["SSD_SOMATA_QUIET"] = "1"."""
 
 # 0 = not yet printed, 1 = printed. Atomic so that two threads constructing models at
 # the same time cannot both win the race and print the notice twice.
@@ -148,20 +148,22 @@ _notice_silenced() =
     lowercase(strip(get(ENV, "SSD_SOMATA_QUIET", ""))) in ("1", "true", "yes")
 
 """
-    _license_notice_once(io=stdout)
+    _license_notice_once()
 
-Print the upstream attribution notice, at most once per session, unless silenced by
-[`_notice_silenced`](@ref).
+Emit the upstream attribution notice as an `@info` message, at most once per session,
+unless silenced by [`_notice_silenced`](@ref). Going through the logging system rather
+than a bare `print` gets the notice colored and boxed in the REPL, so it stands out from
+ordinary model output, and lets callers capture or suppress it with a logger.
 
 Called from this submodule's entry points — the [`OscillatorStateModel`](@ref),
 [`AutoRegressiveStateModel`](@ref) and [`CompositeStateModel`](@ref) constructors and
 [`dosc`](@ref) — rather than from an `__init__`; see the comment block above this
 function for why.
 """
-function _license_notice_once(io::IO=stdout)
+function _license_notice_once()
     _notice_silenced() && return nothing
     iszero(Threads.atomic_cas!(_NOTICE_PRINTED, 0, 1)) || return nothing
-    print(io, _SOMATA_LICENSE_NOTICE)
+    @info _SOMATA_LICENSE_NOTICE
     return nothing
 end
 

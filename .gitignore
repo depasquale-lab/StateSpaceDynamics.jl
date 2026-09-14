@@ -2,6 +2,7 @@
 .vscode/
 .idea/
 .DS_Store
+scratch/
 
 # Jupyter notebooks
 /tests/ssm_testing_notebook.ipynb

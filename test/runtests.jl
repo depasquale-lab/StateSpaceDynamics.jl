@@ -6,6 +6,7 @@ using ForwardDiff
 using JET
 using JuliaFormatter
 using LinearAlgebra
+using Logging
 using MAT
 using Optim
 using PDMats
@@ -26,8 +27,8 @@ using Test
 # Run docs/examples headless (no display window).
 ENV["GKSwstype"] = "100"
 
-# Keep the `Somata` attribution notice out of the test log — it would otherwise print
-# once, at whichever test happens to build the first structured model. The notice itself
+# Keep the `Somata` attribution notice out of the test log — it would otherwise be
+# emitted once, at whichever test builds the first structured model. The notice itself
 # is covered by `test_somata_license_notice`, which clears and restores this variable.
 ENV["SSD_SOMATA_QUIET"] = "1"
 

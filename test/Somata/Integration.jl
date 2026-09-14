@@ -632,9 +632,10 @@ end
 """
     test_somata_license_notice()
 
-The ported models credit somata with a one-time notice on `stdout`. Pinned here because
+The ported models credit somata with a one-time `@info` notice. Pinned here because
 all three properties are easy to break silently: the notice must name the upstream
-project and its license, must print only once per session, and must be suppressible.
+project and its license, must be emitted only once per session, and must be
+suppressible.
 
 Deliberately tied to *first use*, not module load: a submodule's `__init__` runs when the
 whole package is loaded, which would print for every `using StateSpaceDynamics`.
@@ -655,36 +656,39 @@ function test_somata_license_notice()
     flag = SOM._NOTICE_PRINTED
     flag0 = flag[]
     env0 = get(ENV, "SSD_SOMATA_QUIET", nothing)
-    io = IOBuffer()
+    # Records emitted by one call to `_license_notice_once`, captured rather than let
+    # through to `stderr`.
+    emitted() = first(Test.collect_test_logs(SOM._license_notice_once))
     try
         delete!(ENV, "SSD_SOMATA_QUIET")
 
-        # Prints on the first call ...
+        # Emitted on the first call, at `@info` level so it is colored and boxed ...
         flag[] = 0
-        SOM._license_notice_once(io)
-        @test String(take!(io)) == notice
+        logs = emitted()
+        @test length(logs) == 1
+        @test logs[1].level == Logging.Info
+        @test logs[1].message == notice
         # ... and never again in the same session.
-        SOM._license_notice_once(io)
-        @test isempty(String(take!(io)))
+        @test isempty(emitted())
 
         # Opting out silences it, in any of the accepted spellings.
         flag[] = 0
         for v in ("1", "true", "YES", " true ")
             ENV["SSD_SOMATA_QUIET"] = v
             @test SOM._notice_silenced()
-            SOM._license_notice_once(io)
-            @test isempty(String(take!(io)))
+            @test isempty(emitted())
         end
 
-        # The variable is read at print time, so clearing it restores the notice —
+        # The variable is read at emit time, so clearing it restores the notice —
         # being silenced must not have consumed the once-per-session flag.
         ENV["SSD_SOMATA_QUIET"] = "0"
         @test !SOM._notice_silenced()
-        SOM._license_notice_once(io)
-        @test String(take!(io)) == notice
+        logs = emitted()
+        @test length(logs) == 1
+        @test logs[1].message == notice
 
         # Every entry point is wired up: each one consumes the flag on first use.
-        # (Checked via the flag rather than by capturing the real `stdout`.)
+        # (Checked via the flag rather than by inspecting the captured records.)
         entry_points = (
             () -> OscillatorStateModel(; a=[0.9], freq=[10.0], σ²=[1.0], fs=100.0),
             () -> AutoRegressiveStateModel(; coeff=[0.5], σ²=[1.0]),
@@ -696,8 +700,10 @@ function test_somata_license_notice()
         )
         for f in entry_points
             flag[] = 0
-            redirect_stdout(devnull) do
-                f()
+            Test.collect_test_logs() do
+                redirect_stdout(devnull) do
+                    f()
+                end
             end
             @test flag[] == 1
         end
