@@ -22,14 +22,15 @@ from somata.exact_inference import run_em
 #
 # - 'G' is held fixed in both libraries by default: the oscillator/AR decomposition is
 #   only identified once the readout is pinned.
-# - 'mu0'/'S0' are held fixed *for the benchmark*, because this is the one place the two
-#   libraries genuinely disagree. StateSpaceDynamics constrains the initial-state M-step
-#   to the model's structural family (P0 block-diagonal isotropic for oscillators,
-#   diagonal for AR; x0's AR lag coordinates zeroed), whereas somata applies the generic
-#   unconstrained Shumway-Stoffer updates. Left free, the two drift apart over iterations
-#   and the parity check can no longer tell a porting bug from that design difference.
-#   Both updates are O(D^2) against an O(T*D^3) E-step, so pinning them does not
-#   meaningfully change what is being timed.
+# - 'mu0'/'S0' are held fixed for the benchmark. NOTE: the original reason given was that
+#   somata used the generic unconstrained Shumway-Stoffer updates here while
+#   StateSpaceDynamics constrained them -- that was wrong. osc.py overrides
+#   _m_update_S0 to sigma2 * I2 per oscillator, and arn.py overrides
+#   _m_update_mu0/_m_update_S0 to the leading coordinate only, matching the Julia port
+#   (up to the AR q_floor). So pinning these is unnecessary rather than wrong: both sides
+#   are pinned identically and the updates are O(D^2) against an O(T*D^3) E-step, so
+#   timings are unaffected. Freeing them on both sides would be a slightly stronger
+#   parity test.
 #
 # What remains free -- F, Q, R -- is where the two libraries' M-steps are formula-for-
 # formula identical, which is what makes the timings comparable.

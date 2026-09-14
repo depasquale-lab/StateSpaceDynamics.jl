@@ -50,6 +50,9 @@ https://doi.org/10.1162/NECO_a_00916
 module Somata
 
 using LinearAlgebra
+using Statistics: mean, var, std
+using Distributions: Chisq, Normal, ccdf, cdf
+using DSP: DSP
 
 # Parent types and prior helpers we consume.
 using ..StateSpaceDynamics:
@@ -60,9 +63,13 @@ using ..StateSpaceDynamics:
     SmoothWorkspace,
     DimensionMismatchError,
     IGPrior,
+    IWPrior,
     VMPrior,
+    Symmetrize!,
+    fit!,
     ig_map,
     ig_logprior_term,
+    loglikelihood,
     vm_map_angle,
     vm_logprior_term
 
@@ -81,6 +88,12 @@ export OscillatorStateModel, AutoRegressiveStateModel
 export ncomps, oscillator_frequencies
 export hz_to_rad, rad_to_hz
 export theoretical_spectrum, theoretical_phase
+
+# Decomposed Oscillator Search (dOsc) and residual diagnostics.
+export dosc, DecomposedOscillatorModel, OscillatorSpec, selected_model
+export estimate_r, initialize_allosc, fit_ar, innovations, ebic, find_knee
+export durbin_watson, ljung_box, breusch_godfrey_lm, dagostino_pearson
+export anderson_darling, diagnose_residuals
 
 """
     ncomps(sm) -> Int
@@ -139,5 +152,7 @@ end
 
 include("oscillator_state.jl")
 include("autoregressive_state.jl")
+include("oscillator_search.jl")
+include("residual_diagnostics.jl")
 
 end # module Somata

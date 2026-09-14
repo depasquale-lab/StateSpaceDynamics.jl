@@ -351,6 +351,30 @@ using SSDTest
                 test_structured_inputs_refused()
             end
         end
+
+        @testset verbose = true "Oscillator Search (dOsc)" begin
+            include("Somata/OscillatorSearch.jl")
+
+            @testset "Building blocks" begin
+                test_dosc_fit_ar()
+                test_dosc_estimate_r()
+                test_dosc_initialize_allosc()
+                test_dosc_find_knee()
+                test_dosc_ebic()
+                test_dosc_innovations()
+            end
+
+            @testset "Search" begin
+                test_dosc_search()
+                test_dosc_model_select()
+                test_dosc_options()
+            end
+
+            @testset "Residual diagnostics" begin
+                test_residual_diagnostics()
+                test_diagnose_residuals()
+            end
+        end
     end
 
     # Optimization primitives (line search + Newton)

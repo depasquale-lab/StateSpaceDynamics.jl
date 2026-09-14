@@ -102,13 +102,19 @@ than compare it.
 These are real and documented, not measurement noise. They are why `results/somata_parity.csv`
 exists.
 
-**1. The initial-state M-step (worked around).** `StateSpaceDynamics` constrains it to the
-model's structural family — `P0` block-diagonal isotropic for oscillators, diagonal for
-AR, and the AR lag coordinates of `x0` zeroed — whereas somata applies the generic
-unconstrained Shumway–Stoffer updates. Left free, the two drift apart over iterations and
-the parity check can no longer separate a porting bug from that design choice, so the
-benchmark pins `x0`/`P0`. Both updates are O(D²) against an O(T·D³) E-step, so pinning
-them does not meaningfully change what is timed.
+**1. The initial-state M-step — pinned, but the two libraries actually agree.** The
+benchmark holds `x0`/`P0` fixed on both sides. The original reason given here was that
+somata used the generic unconstrained Shumway–Stoffer updates while StateSpaceDynamics
+constrained them; **that was wrong**. `osc.py` overrides `_m_update_S0` to
+`σ²·I₂` per oscillator, and `arn.py` overrides `_m_update_mu0`/`_m_update_S0` to the
+leading coordinate only — the same constraints the Julia port applies, differing only by
+the `q_floor` noted in (3). Neither family overrides `_m_update_mu0` for oscillators, and
+neither does the Julia side, so those match too.
+
+The pinning is therefore unnecessary rather than incorrect: both sides are pinned
+identically, and the updates are O(D²) against an O(T·D³) E-step, so the timings are
+unaffected. It does mean the parity check exercises slightly less than it could — freeing
+`x0`/`P0` on both sides would be a strictly better test.
 
 **2. A one-transition boundary convention (not worked around).** Starting from bit-identical
 parameters, one EM iteration leaves the two fits differing by O(1/T): somata's smoother
