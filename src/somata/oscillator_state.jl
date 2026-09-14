@@ -246,6 +246,7 @@ function OscillatorStateModel(;
     ω_prior=nothing,
     σ²_prior=nothing,
 )
+    _license_notice_once()
     a_v = collect(float.(_aslist(a)))
     σ²_v = collect(float.(_aslist(σ²)))
     T = promote_type(eltype(a_v), eltype(σ²_v), _param_eltype(ω), _param_eltype(freq))

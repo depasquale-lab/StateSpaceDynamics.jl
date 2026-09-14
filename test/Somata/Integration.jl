@@ -624,3 +624,89 @@ function test_structured_steady_state_fit()
     @test isapprox(fs_st.entropy, fs_ex.entropy; rtol=1e-8)
     return nothing
 end
+
+# ---------------------------------------------------------------------------
+# Upstream attribution notice
+# ---------------------------------------------------------------------------
+
+"""
+    test_somata_license_notice()
+
+The ported models credit somata with a one-time notice on `stdout`. Pinned here because
+all three properties are easy to break silently: the notice must name the upstream
+project and its license, must print only once per session, and must be suppressible.
+
+Deliberately tied to *first use*, not module load: a submodule's `__init__` runs when the
+whole package is loaded, which would print for every `using StateSpaceDynamics`.
+"""
+function test_somata_license_notice()
+    SOM = SSD.Somata
+    notice = SOM._SOMATA_LICENSE_NOTICE
+    for s in (
+        "somata",
+        "BSD 3-Clause Clear",
+        "Patrick L. Purdon",
+        "src/somata/LICENSE",
+        "SSD_SOMATA_QUIET",
+    )
+        @test occursin(s, notice)
+    end
+
+    flag = SOM._NOTICE_PRINTED
+    flag0 = flag[]
+    env0 = get(ENV, "SSD_SOMATA_QUIET", nothing)
+    io = IOBuffer()
+    try
+        delete!(ENV, "SSD_SOMATA_QUIET")
+
+        # Prints on the first call ...
+        flag[] = 0
+        SOM._license_notice_once(io)
+        @test String(take!(io)) == notice
+        # ... and never again in the same session.
+        SOM._license_notice_once(io)
+        @test isempty(String(take!(io)))
+
+        # Opting out silences it, in any of the accepted spellings.
+        flag[] = 0
+        for v in ("1", "true", "YES", " true ")
+            ENV["SSD_SOMATA_QUIET"] = v
+            @test SOM._notice_silenced()
+            SOM._license_notice_once(io)
+            @test isempty(String(take!(io)))
+        end
+
+        # The variable is read at print time, so clearing it restores the notice —
+        # being silenced must not have consumed the once-per-session flag.
+        ENV["SSD_SOMATA_QUIET"] = "0"
+        @test !SOM._notice_silenced()
+        SOM._license_notice_once(io)
+        @test String(take!(io)) == notice
+
+        # Every entry point is wired up: each one consumes the flag on first use.
+        # (Checked via the flag rather than by capturing the real `stdout`.)
+        entry_points = (
+            () -> OscillatorStateModel(; a=[0.9], freq=[10.0], σ²=[1.0], fs=100.0),
+            () -> AutoRegressiveStateModel(; coeff=[0.5], σ²=[1.0]),
+            () -> CompositeStateModel(
+                OscillatorStateModel(; a=[0.9], freq=[10.0], σ²=[1.0], fs=100.0)
+            ),
+            () -> dosc(randn(MersenneTwister(3601), 200), 100.0; osc_range=1, em_iters=2),
+        )
+        for f in entry_points
+            flag[] = 0
+            redirect_stdout(devnull) do
+                f()
+            end
+            @test flag[] == 1
+        end
+    finally
+        flag[] = flag0
+        if env0 === nothing
+            delete!(ENV, "SSD_SOMATA_QUIET")
+        else
+            (ENV["SSD_SOMATA_QUIET"] = env0)
+        end
+    end
+    return nothing
+end

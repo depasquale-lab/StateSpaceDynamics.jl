@@ -214,6 +214,7 @@ Construct an [`AutoRegressiveStateModel`](@ref) from AR parameters.
 function AutoRegressiveStateModel(;
     coeff, σ², x0=nothing, P0=nothing, q_floor=nothing, σ²_prior=nothing
 )
+    _license_notice_once()
     coeff_list = _as_coeff_list(coeff)
     isempty(coeff_list) &&
         throw(ArgumentError("`coeff` must specify at least one AR component"))

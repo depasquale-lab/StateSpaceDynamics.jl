@@ -548,6 +548,7 @@ function dosc(
     γ::Real=0,
     progress::Bool=false,
 )
+    _license_notice_once()
     model_select in (:knee, :max, :ebic) || throw(
         ArgumentError("`model_select` must be :knee, :max or :ebic, got :$model_select")
     )

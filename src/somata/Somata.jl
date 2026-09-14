@@ -49,6 +49,19 @@ next to `IWPrior` and `MNPrior` so that all priors stay discoverable in one plac
 Matsuda, T. & Komaki, F. (2017). "Time Series Decomposition into Oscillation Components
 and Phase Estimation." *Neural Computation* 29(2), 332–367.
 https://doi.org/10.1162/NECO_a_00916
+
+# License notice
+This code is a port of software under a different license from the rest of the package
+(BSD 3-Clause Clear, Copyright (c) 2024 Patrick L. Purdon — full text in
+`src/somata/LICENSE`), so an attribution notice is printed to `stdout` the first time
+anything here is used, once per session. Silence it with
+
+```julia
+ENV["SSD_SOMATA_QUIET"] = "1"
+```
+
+which is read at print time, so it can be set any time before first use. See
+`_license_notice_once` for why the notice is tied to first use rather than module load.
 """
 module Somata
 
@@ -107,6 +120,60 @@ Number of independent components in a structured state model: oscillators for an
 [`CompositeStateModel`](@ref) (whose sub-models are `sm.components`).
 """
 function ncomps end
+
+#=============================================================================
+Upstream attribution notice
+
+The models here are ported from somata, which is under a different license from the rest
+of the package, so using them prints a one-time notice crediting the upstream project.
+
+The notice fires on *first use* rather than on module load. Julia runs a submodule's
+`__init__` when the containing package is loaded and offers no hook for
+`using StateSpaceDynamics.Somata`, so a load-time notice would print for every
+`using StateSpaceDynamics` — including code that never touches these models, which
+would defeat the point of keeping the submodule opt-in. Instead the submodule's entry
+points call `_license_notice_once`.
+=============================================================================#
+
+const _SOMATA_LICENSE_NOTICE = """
+[StateSpaceDynamics.Somata] Oscillator and AR(p) models ported from somata
+  (https://github.com/mh105/somata) — BSD 3-Clause Clear License, Copyright (c) 2024
+  Patrick L. Purdon. Full text: src/somata/LICENSE.
+  Silence this notice with ENV["SSD_SOMATA_QUIET"] = "1".
+"""
+
+# 0 = not yet printed, 1 = printed. Atomic so that two threads constructing models at
+# the same time cannot both win the race and print the notice twice.
+const _NOTICE_PRINTED = Threads.Atomic{Int}(0)
+
+"""
+    _notice_silenced() -> Bool
+
+Whether the user has opted out of the attribution notice via
+`ENV["SSD_SOMATA_QUIET"]` (`"1"`, `"true"` or `"yes"`, case- and space-insensitive).
+Read at print time rather than at load, so the variable can be set at any point before
+first use.
+"""
+_notice_silenced() =
+    lowercase(strip(get(ENV, "SSD_SOMATA_QUIET", ""))) in ("1", "true", "yes")
+
+"""
+    _license_notice_once(io=stdout)
+
+Print the upstream attribution notice, at most once per session, unless silenced by
+[`_notice_silenced`](@ref).
+
+Called from this submodule's entry points — the [`OscillatorStateModel`](@ref),
+[`AutoRegressiveStateModel`](@ref) and [`CompositeStateModel`](@ref) constructors and
+[`dosc`](@ref) — rather than from an `__init__`; see the comment block above this
+function for why.
+"""
+function _license_notice_once(io::IO=stdout)
+    _notice_silenced() && return nothing
+    iszero(Threads.atomic_cas!(_NOTICE_PRINTED, 0, 1)) || return nothing
+    print(io, _SOMATA_LICENSE_NOTICE)
+    return nothing
+end
 
 """
     _latent_dim(sm) -> Int

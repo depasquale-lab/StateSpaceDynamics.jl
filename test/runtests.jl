@@ -26,6 +26,11 @@ using Test
 # Run docs/examples headless (no display window).
 ENV["GKSwstype"] = "100"
 
+# Keep the `Somata` attribution notice out of the test log — it would otherwise print
+# once, at whichever test happens to build the first structured model. The notice itself
+# is covered by `test_somata_license_notice`, which clears and restores this variable.
+ENV["SSD_SOMATA_QUIET"] = "1"
+
 # In-repo sub-package of assertion helpers shared by `docs/examples/`
 # tutorials. Pattern lifted from HiddenMarkovModels.jl's `HMMTest`.
 Pkg.develop(; path=joinpath(dirname(@__DIR__), "libs", "SSDTest"))
@@ -388,6 +393,10 @@ using SSDTest
 
             @testset "Unsupported inputs" begin
                 test_structured_inputs_refused()
+            end
+
+            @testset "License notice" begin
+                test_somata_license_notice()
             end
         end
 

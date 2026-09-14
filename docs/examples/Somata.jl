@@ -23,6 +23,14 @@
 #
 # The submodule is opt-in — `using StateSpaceDynamics` exports only the name
 # `Somata` — so a full workflow needs both `using` lines below.
+#
+# The ported code keeps the license it came with — BSD 3-Clause Clear, Copyright (c)
+# 2024 Patrick L. Purdon, reproduced in full in `src/somata/LICENSE` — and credits it
+# with a one-time notice on `stdout` the first time you build one of these models. This
+# page opts out of that notice to keep the output below focused; drop the first line to
+# see it.
+
+ENV["SSD_SOMATA_QUIET"] = "1"
 
 using StateSpaceDynamics
 using StateSpaceDynamics.Somata

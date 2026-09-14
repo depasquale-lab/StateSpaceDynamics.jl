@@ -136,6 +136,7 @@ that alias one parameter set, which is silently wrong rather than merely useless
 throws. Use `deepcopy` for two components with identical starting values.
 """
 function CompositeStateModel(components::AbstractLinearGaussianStateModel...)
+    _license_notice_once()
     comps = _flatten_components(components...)
 
     isempty(comps) &&
