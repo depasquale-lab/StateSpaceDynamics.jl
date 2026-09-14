@@ -14,6 +14,7 @@ tutorials = [
     ("LDSIdentifiability.jl", "lds_identifiability_example"),
     ("SLDS.jl", "switching_linear_dynamical_system_example"),
     ("ProbabilisticPCA.jl", "Probabilistic_PCA_example"),
+    ("Somata.jl", "somata_structured_state_models_example"),
 ]
 
 # Convert all Julia examples to Markdown tutorials
@@ -31,7 +32,9 @@ end
 # Generate the documentation site
 println("Building documentation...")
 makedocs(;
-    modules=[StateSpaceDynamics],
+    # The opt-in `Somata` submodule is listed explicitly: its docstrings live in a
+    # separate module, so `checkdocs` and `@docs` lookups do not reach them otherwise.
+    modules=[StateSpaceDynamics, StateSpaceDynamics.Somata],
     authors="Ryan Senne",
     sitename="StateSpaceDynamics.jl",
     format = Documenter.HTML(
@@ -52,6 +55,7 @@ makedocs(;
             "Non-Identifiability in LDS Models" => "tutorials/lds_identifiability_example.md",
             "Probabilistic PCA Example" => "tutorials/Probabilistic_PCA_example.md",
             "Switching Linear Dynamical System Example" => "tutorials/switching_linear_dynamical_system_example.md",
+            "Oscillators and AR(p) Components" => "tutorials/somata_structured_state_models_example.md",
         ],
         "API Reference" => "api.md",
     ],

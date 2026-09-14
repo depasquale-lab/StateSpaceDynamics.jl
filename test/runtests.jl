@@ -306,6 +306,45 @@ using SSDTest
             end
         end
 
+        @testset verbose = true "Composite" begin
+            include("Somata/Composite.jl")
+
+            @testset "Construction" begin
+                test_composite_construction()
+                test_composite_plus_flattens()
+                test_composite_construction_validation()
+                test_composite_lds_wrapper()
+                test_composite_to_gaussian_state_model()
+            end
+
+            @testset "M-step" begin
+                test_composite_mstep_matches_numerical_optimum()
+                test_composite_mstep_preserves_structure()
+                test_composite_fit_bool_gating()
+            end
+
+            @testset "EM Algorithm" begin
+                test_composite_single_component_matches_standalone()
+                test_composite_em_recovers_parameters()
+                test_composite_order_invariance()
+                test_composite_elbo_below_unconstrained()
+            end
+
+            @testset "Priors" begin
+                test_composite_priors_contribute()
+            end
+
+            @testset "Generic machinery" begin
+                test_composite_generic_paths()
+                test_composite_type_preservation()
+                test_composite_inputs_refused()
+            end
+
+            @testset "Pretty Printing" begin
+                test_composite_show()
+            end
+        end
+
         @testset verbose = true "Integration" begin
             include("Somata/Integration.jl")
 

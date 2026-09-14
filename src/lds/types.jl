@@ -30,7 +30,7 @@ move those matrices*:
     `Q` is zero except for one innovation variance per block.
 
 Consequently a constrained model only needs to provide its own
-[`update_A_b!`](@ref), [`update_Q!`](@ref) and (where the structure demands it)
+`update_A_b!`, `update_Q!` and (where the structure demands it)
 `update_initial_state_covariance!` / `update_initial_state_mean!` methods.
 
 !!! note "Positive definiteness"

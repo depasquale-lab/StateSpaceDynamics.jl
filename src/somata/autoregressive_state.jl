@@ -339,31 +339,19 @@ function LinearDynamicalSystem(
     fit_C::Bool=false,
     fit_bool::Union{Nothing,Vector{Bool}}=nothing,
 ) where {T}
-    D = sum(ar.order)
-
-    C_m = if C === nothing
-        Cm = zeros(T, 1, D)
-        for i in 1:ncomps(ar)
-            Cm[1, first(_ar_block_range(ar.order, i))] = one(T)
-        end
-        Cm
-    else
-        Matrix{T}(C)
-    end
-    size(C_m, 2) == D ||
-        throw(DimensionMismatchError("observation matrix `C` columns", D, size(C_m, 2)))
-
-    obs_dim = size(C_m, 1)
-    R_m = R isa AbstractMatrix ? Matrix{T}(R) : fill(T(R), 1, 1)
-    size(R_m) == (obs_dim, obs_dim) || throw(
-        DimensionMismatchError("observation noise `R`", (obs_dim, obs_dim), size(R_m))
-    )
-    d_v = d === nothing ? zeros(T, obs_dim) : Vector{T}(collect(d))
-
-    obs = GaussianObservationModel(C_m, R_m, d_v)
-    mask = fit_bool === nothing ? [true, true, true, true, fit_C, true] : fit_bool
-    return LinearDynamicalSystem(ar, obs; fit_bool=mask)
+    return _structured_lds(ar; R=R, C=C, d=d, fit_C=fit_C, fit_bool=fit_bool)
 end
+
+# Default readout: the leading (non-lagged) coordinate of every component, summed.
+function _default_readout_row(ar::AutoRegressiveStateModel{T}) where {T}
+    row = zeros(T, 1, sum(ar.order))
+    for i in 1:ncomps(ar)
+        row[1, first(_ar_block_range(ar.order, i))] = one(T)
+    end
+    return row
+end
+
+supports_block_mstep(::AutoRegressiveStateModel) = true
 
 #=============================================================================
 M-step
@@ -401,22 +389,20 @@ function update_A_b!(
 ) where {T<:Real,S<:AutoRegressiveStateModel{T},O<:AbstractObservationModel{T}}
     lds.fit_bool[3] || return nothing
     sm = lds.state_model
-    # `B` is zero-column by construction, but the struct is mutable — guard against it
-    # having been set afterwards, which would silently invalidate the residual this
-    # closed form is derived from. See the type docstring.
-    size(sm.B, 2) == 0 || throw(
-        ArgumentError(
-            "$(nameof(typeof(sm))) does not support dynamics inputs, but `B` has " *
-            "$(size(sm.B, 2)) column(s). The constrained M-step assumes `b ≡ 0` and " *
-            "`B ≡ 0`; use a GaussianStateModel if you need exogenous inputs.",
-        ),
-    )
+    _assert_no_dynamics_inputs(sm)
+    _update_A_block!(sm, suf, 0)
+    return nothing
+end
 
+# Offset-aware kernel; see the "Block M-step interface" section of `Somata.jl`.
+function _update_A_block!(
+    sm::AutoRegressiveStateModel{T}, suf::SufficientStatistics{T}, offset::Int
+) where {T<:Real}
     dyn_xx = suf.dyn_xx[].mat
     dyn_xy = suf.dyn_xy
 
     for i in 1:ncomps(sm)
-        r = _ar_block_range(sm.order, i)
+        r = offset .+ _ar_block_range(sm.order, i)
         # A_ss for this block, and the RHS B_ss[1, :]. Recall
         # `B_ss[u, v] = dyn_xy[v, u]`, so `B_ss[1, :] = dyn_xy[r, r[1]]`.
         Ablk = Symmetric(dyn_xx[r, r])
@@ -452,14 +438,21 @@ function update_Q!(
     lds::LinearDynamicalSystem{T,S,O}, suf::SufficientStatistics{T}, sws::SmoothWorkspace{T}
 ) where {T<:Real,S<:AutoRegressiveStateModel{T},O<:AbstractObservationModel{T}}
     lds.fit_bool[4] || return nothing
-    sm = lds.state_model
+    _update_Q_block!(lds.state_model, suf, 0)
+    return nothing
+end
+
+# Offset-aware kernel; see the "Block M-step interface" section of `Somata.jl`.
+function _update_Q_block!(
+    sm::AutoRegressiveStateModel{T}, suf::SufficientStatistics{T}, offset::Int
+) where {T<:Real}
     dyn_xx = suf.dyn_xx[].mat
     dyn_xy = suf.dyn_xy
     dyn_yy = suf.dyn_yy[].mat
     n = suf.dyn_n
 
     for i in 1:ncomps(sm)
-        r = _ar_block_range(sm.order, i)
+        r = offset .+ _ar_block_range(sm.order, i)
         φ = sm.coeff[i]
         Ablk = view(dyn_xx, r, r)
         rhs = view(dyn_xy, r, r[1])
@@ -488,13 +481,20 @@ function update_initial_state_mean!(
     lds::LinearDynamicalSystem{T,S,O}, suf::SufficientStatistics{T}
 ) where {T<:Real,S<:AutoRegressiveStateModel{T},O<:AbstractObservationModel{T}}
     lds.fit_bool[1] || return nothing
-    sm = lds.state_model
+    _update_x0_block!(lds.state_model, suf, 0)
+    return nothing
+end
+
+# Offset-aware kernel; see the "Block M-step interface" section of `Somata.jl`.
+function _update_x0_block!(
+    sm::AutoRegressiveStateModel{T}, suf::SufficientStatistics{T}, offset::Int
+) where {T<:Real}
     inv_n = inv(suf.init_n)
 
     fill!(sm.x0, zero(T))
     for i in 1:ncomps(sm)
         lead = first(_ar_block_range(sm.order, i))
-        sm.x0[lead] = suf.init_xy[1, lead] * inv_n
+        sm.x0[lead] = suf.init_xy[1, offset + lead] * inv_n
     end
     return nothing
 end
@@ -518,7 +518,14 @@ function update_initial_state_covariance!(
     lds::LinearDynamicalSystem{T,S,O}, suf::SufficientStatistics{T}, sws::SmoothWorkspace{T}
 ) where {T<:Real,S<:AutoRegressiveStateModel{T},O<:AbstractObservationModel{T}}
     lds.fit_bool[2] || return nothing
-    sm = lds.state_model
+    _update_P0_block!(lds.state_model, suf, 0)
+    return nothing
+end
+
+# Offset-aware kernel; see the "Block M-step interface" section of `Somata.jl`.
+function _update_P0_block!(
+    sm::AutoRegressiveStateModel{T}, suf::SufficientStatistics{T}, offset::Int
+) where {T<:Real}
     N = suf.init_n
     init_yy = suf.init_yy[].mat
 
@@ -526,9 +533,10 @@ function update_initial_state_covariance!(
     for i in 1:ncomps(sm)
         r = _ar_block_range(sm.order, i)
         lead = first(r)
+        g = offset + lead
         x0_k = sm.x0[lead]
-        μ_k = suf.init_xy[1, lead]
-        s = init_yy[lead, lead] - T(2) * x0_k * μ_k + N * x0_k^2
+        μ_k = suf.init_xy[1, g]
+        s = init_yy[g, g] - T(2) * x0_k * μ_k + N * x0_k^2
         sm.P0[lead, lead] = max(s / N, sm.q_floor)
         for k in 2:length(r)
             sm.P0[r[k], r[k]] = sm.q_floor
@@ -547,7 +555,12 @@ that is the only contribution.
 function _state_logprior(
     lds::LinearDynamicalSystem{T,S,O}, suf::SufficientStatistics{T}, sws::SmoothWorkspace{T}
 ) where {T<:Real,S<:AutoRegressiveStateModel{T},O<:AbstractObservationModel{T}}
-    sm = lds.state_model
+    return _state_logprior_block(lds.state_model, suf)
+end
+
+function _state_logprior_block(
+    sm::AutoRegressiveStateModel{T}, suf::SufficientStatistics{T}
+) where {T<:Real}
     total = zero(T)
     for i in 1:ncomps(sm)
         prior = sm.σ²_prior[i]

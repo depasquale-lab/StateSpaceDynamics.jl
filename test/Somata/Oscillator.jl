@@ -206,7 +206,7 @@ function test_osc_mstep_matches_numerical_optimum()
 
     # The Q-function for one oscillator, up to constants, in terms of the four scalar
     # contractions of the dynamics sufficient statistics.
-    trA, trB, rtB, trC = SOM._osc_block_stats(suf, 1)
+    trA, trB, rtB, trC = SOM._osc_block_stats(suf, 1, 0)
     n = 2 * suf.dyn_n
     function negQ(p)
         a, ω, logσ² = p[1], p[2], p[3]

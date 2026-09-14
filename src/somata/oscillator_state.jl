@@ -404,33 +404,19 @@ function LinearDynamicalSystem(
     fit_C::Bool=false,
     fit_bool::Union{Nothing,Vector{Bool}}=nothing,
 ) where {T}
-    ncomp = ncomps(osc)
-    D = 2 * ncomp
-
-    C_m = if C === nothing
-        # Canonical readout: observe the real part of every oscillator, summed.
-        Cm = zeros(T, 1, D)
-        for i in 1:ncomp
-            Cm[1, 2i - 1] = one(T)
-        end
-        Cm
-    else
-        Matrix{T}(C)
-    end
-    size(C_m, 2) == D ||
-        throw(DimensionMismatchError("observation matrix `C` columns", D, size(C_m, 2)))
-
-    obs_dim = size(C_m, 1)
-    R_m = R isa AbstractMatrix ? Matrix{T}(R) : fill(T(R), 1, 1)
-    size(R_m) == (obs_dim, obs_dim) || throw(
-        DimensionMismatchError("observation noise `R`", (obs_dim, obs_dim), size(R_m))
-    )
-    d_v = d === nothing ? zeros(T, obs_dim) : Vector{T}(collect(d))
-
-    obs = GaussianObservationModel(C_m, R_m, d_v)
-    mask = fit_bool === nothing ? [true, true, true, true, fit_C, true] : fit_bool
-    return LinearDynamicalSystem(osc, obs; fit_bool=mask)
+    return _structured_lds(osc; R=R, C=C, d=d, fit_C=fit_C, fit_bool=fit_bool)
 end
+
+# Canonical Matsuda readout: the real part of every oscillator, summed.
+function _default_readout_row(osc::OscillatorStateModel{T}) where {T}
+    row = zeros(T, 1, 2 * ncomps(osc))
+    for i in 1:ncomps(osc)
+        row[1, 2i - 1] = one(T)
+    end
+    return row
+end
+
+supports_block_mstep(::OscillatorStateModel) = true
 
 #=============================================================================
 M-step
@@ -457,15 +443,21 @@ because the Q-function's dependence on `(a, ω)` for one oscillator collapses to
 =============================================================================#
 
 """
-    _osc_block_stats(suf, i) -> (trA, trB, rtB, trC)
+    _osc_block_stats(suf, i, offset) -> (trA, trB, rtB, trC)
 
 The four scalar contractions of the dynamics sufficient statistics needed by oscillator
 `i`'s M-step. See the block comment above for the correspondence with somata's
 `A`/`B`/`C` and for why only these four numbers are needed.
+
+`offset` is the number of latent coordinates preceding this model in the enclosing state
+space — zero for a standalone model, the component's offset inside a
+[`CompositeStateModel`](@ref) otherwise.
 """
-@inline function _osc_block_stats(suf::SufficientStatistics{T}, i::Int) where {T<:Real}
-    p1 = 2i - 1
-    p2 = 2i
+@inline function _osc_block_stats(
+    suf::SufficientStatistics{T}, i::Int, offset::Int
+) where {T<:Real}
+    p1 = offset + 2i - 1
+    p2 = offset + 2i
     dyn_xx = suf.dyn_xx[].mat
     dyn_xy = suf.dyn_xy
     dyn_yy = suf.dyn_yy[].mat
@@ -512,20 +504,17 @@ function update_A_b!(
 ) where {T<:Real,S<:OscillatorStateModel{T},O<:AbstractObservationModel{T}}
     lds.fit_bool[3] || return nothing
     sm = lds.state_model
+    _assert_no_dynamics_inputs(sm)
+    _update_A_block!(sm, suf, 0)
+    return nothing
+end
 
-    # `B` is zero-column by construction, but the struct is mutable — guard against it
-    # having been set afterwards, which would silently invalidate the residual this
-    # closed form is derived from. See the type docstring.
-    size(sm.B, 2) == 0 || throw(
-        ArgumentError(
-            "$(nameof(typeof(sm))) does not support dynamics inputs, but `B` has " *
-            "$(size(sm.B, 2)) column(s). The constrained M-step assumes `b ≡ 0` and " *
-            "`B ≡ 0`; use a GaussianStateModel if you need exogenous inputs.",
-        ),
-    )
-
+# Offset-aware kernel; see the "Block M-step interface" section of `Somata.jl`.
+function _update_A_block!(
+    sm::OscillatorStateModel{T}, suf::SufficientStatistics{T}, offset::Int
+) where {T<:Real}
     for i in 1:ncomps(sm)
-        trA, trB, rtB, _ = _osc_block_stats(suf, i)
+        trA, trB, rtB, _ = _osc_block_stats(suf, i, offset)
 
         # Rotation frequency: MLE, or MAP by adding the von Mises prior's resultant
         # vector to the data's before taking the angle.
@@ -567,13 +556,19 @@ function update_Q!(
     lds::LinearDynamicalSystem{T,S,O}, suf::SufficientStatistics{T}, sws::SmoothWorkspace{T}
 ) where {T<:Real,S<:OscillatorStateModel{T},O<:AbstractObservationModel{T}}
     lds.fit_bool[4] || return nothing
-    sm = lds.state_model
+    _update_Q_block!(lds.state_model, suf, 0)
+    return nothing
+end
 
+# Offset-aware kernel; see the "Block M-step interface" section of `Somata.jl`.
+function _update_Q_block!(
+    sm::OscillatorStateModel{T}, suf::SufficientStatistics{T}, offset::Int
+) where {T<:Real}
     # Doubled because the two coordinates of each oscillator share one variance.
     n_eff = T(2) * suf.dyn_n
 
     for i in 1:ncomps(sm)
-        trA, trB, rtB, trC = _osc_block_stats(suf, i)
+        trA, trB, rtB, trC = _osc_block_stats(suf, i, offset)
         a_i = sm.a[i]
         ω_i = sm.ω[i]
 
@@ -602,33 +597,53 @@ S    = Σₙ E[x₁x₁'] - μ x₀' - x₀ μ' + N x₀x₀',   μ = Σₙ E[x�
 P0   = blockdiag(σ²ᵢ·I₂)
 ```
 
-Gated by `lds.fit_bool[2]`.
+Only `S`'s diagonal is ever needed — the pooling is a trace — so it is evaluated
+entrywise rather than as a full `D × D` scatter. Gated by `lds.fit_bool[2]`.
 """
 function update_initial_state_covariance!(
     lds::LinearDynamicalSystem{T,S,O}, suf::SufficientStatistics{T}, sws::SmoothWorkspace{T}
 ) where {T<:Real,S<:OscillatorStateModel{T},O<:AbstractObservationModel{T}}
     lds.fit_bool[2] || return nothing
-    sm = lds.state_model
-    D = lds.latent_dim
+    _update_P0_block!(lds.state_model, suf, 0)
+    return nothing
+end
+
+# Offset-aware kernel; see the "Block M-step interface" section of `Somata.jl`.
+function _update_P0_block!(
+    sm::OscillatorStateModel{T}, suf::SufficientStatistics{T}, offset::Int
+) where {T<:Real}
     N = suf.init_n
-    x0 = sm.x0
+    init_yy = suf.init_yy[].mat
 
-    # scatter = init_yy - μ x0' - x0 μ' + N x0 x0'  (same form the Gaussian path builds)
-    scatter = sws.S0_sum
-    copyto!(scatter, suf.init_yy[].mat)
-    for j in 1:D, i in 1:D
-        scatter[i, j] +=
-            N * x0[i] * x0[j] - x0[i] * suf.init_xy[1, j] - suf.init_xy[1, i] * x0[j]
-    end
-
-    # Pool each 2×2 block into a single variance, then rebuild block-diagonally.
-    # Zeroing first keeps the off-diagonal blocks exactly zero across iterations.
+    # Diagonal of the initial-state scatter `init_yy - μ x0' - x0 μ' + N x0 x0'`, at the
+    # component's own coordinates. Pool each 2×2 block into a single variance, then
+    # rebuild block-diagonally; zeroing first keeps the off-diagonal blocks exactly zero
+    # across iterations.
     denom = T(2) * N
     fill!(sm.P0, zero(T))
     for i in 1:ncomps(sm)
-        σ²_i = (scatter[2i - 1, 2i - 1] + scatter[2i, 2i]) / denom
+        σ²_i = zero(T)
+        for k in (2i - 1):(2i)
+            g = offset + k
+            x0_k = sm.x0[k]
+            σ²_i += init_yy[g, g] - T(2) * x0_k * suf.init_xy[1, g] + N * x0_k^2
+        end
+        σ²_i /= denom
         sm.P0[2i - 1, 2i - 1] = σ²_i
         sm.P0[2i, 2i] = σ²_i
+    end
+    return nothing
+end
+
+# The oscillator's `x0` is unconstrained, so the standalone model inherits the generic
+# `update_initial_state_mean!`. This kernel is the same update restricted to the
+# component's own coordinates, for use inside a `CompositeStateModel`.
+function _update_x0_block!(
+    sm::OscillatorStateModel{T}, suf::SufficientStatistics{T}, offset::Int
+) where {T<:Real}
+    inv_n = inv(suf.init_n)
+    for k in eachindex(sm.x0)
+        sm.x0[k] = suf.init_xy[1, offset + k] * inv_n
     end
     return nothing
 end
@@ -643,7 +658,12 @@ equal to the MAP objective the M-step maximizes, so it stays monotone under prio
 function _state_logprior(
     lds::LinearDynamicalSystem{T,S,O}, suf::SufficientStatistics{T}, sws::SmoothWorkspace{T}
 ) where {T<:Real,S<:OscillatorStateModel{T},O<:AbstractObservationModel{T}}
-    sm = lds.state_model
+    return _state_logprior_block(lds.state_model, suf)
+end
+
+function _state_logprior_block(
+    sm::OscillatorStateModel{T}, suf::SufficientStatistics{T}
+) where {T<:Real}
     # Same effective sample size `update_Q!` uses, so the reported prior term matches
     # the objective the M-step maximized.
     n_eff = T(2) * suf.dyn_n
