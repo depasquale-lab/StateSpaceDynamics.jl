@@ -40,6 +40,9 @@ benchmark/comparison/benchmark.jl.claude/worktrees/
 /.claude
 /benchmark/comparison/results
 CLAUDE.md
+benchmark/somata/.CondaPkg/
+benchmark/somata/__pycache__/
+benchmark/somata/results
 
 # Local profiling sandbox (never committed)
 /dev/
