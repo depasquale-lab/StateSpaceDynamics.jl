@@ -142,7 +142,7 @@ oscillator_frequencies(lds.state_model)   # [2.09, 9.99, 22.17] Hz
 lds.state_model.a                         # [0.982, 0.990, 0.950]
 ```
 
-These models are benchmarked directly against the Python package they were ported from, at a median **8.4× speedup** over 30 EM configurations (the gap is widest at small latent dimension and narrows toward the BLAS floor as the state grows). See [`benchmark/somata/README.md`](benchmark/somata/README.md) for the methodology, the full results, and the handful of documented numerical differences between the two implementations.
+These models are benchmarked directly against the Python package they were ported from, at a median **9.0× speedup** over 30 EM configurations (the gap is widest at small latent dimension and narrows toward the BLAS floor as the state grows). See [`benchmark/somata/README.md`](benchmark/somata/README.md) for the methodology, the full results, and the handful of documented numerical differences between the two implementations.
 
 ## Community Guidelines
 

@@ -269,7 +269,7 @@ Von Mises (circular normal) prior on a scalar angle `ω ~ VM(μ, κ)`, with dens
 
 # Fields
 - `μ::T`: prior mean angle in **radians per sample**, matching the `ω` convention of
-    [`OscillatorStateModel`](@ref). Use `hz_to_rad(f, fs)` to convert from hertz.
+    [`Somata.OscillatorStateModel`](@ref). Use `hz_to_rad(f, fs)` to convert from hertz.
 - `κ::T`: concentration. `κ = 0` is uniform on the circle; large `κ` pins `ω` to `μ`.
     somata's default is `1e4`, which is a fairly tight prior — appropriate when the
     frequency band of interest is known a priori.
@@ -296,7 +296,7 @@ end
 
 MAP angle under a [`VMPrior`](@ref). `sin_ss` and `cos_ss` are the data's sufficient
 statistics for the sine and cosine components (for the oscillator these are `rt(B)` and
-`tr(B)`; see [`OscillatorStateModel`](@ref)).
+`tr(B)`; see [`Somata.OscillatorStateModel`](@ref)).
 
 Adding the prior amounts to adding its resultant vector `κ·(cos μ, sin μ)` to the
 data's `(cos_ss, sin_ss)` before taking the angle:

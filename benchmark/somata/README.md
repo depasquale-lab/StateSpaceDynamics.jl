@@ -70,8 +70,8 @@ process startup, file IO and the Julia↔Python boundary are all outside the mea
 
 This matters, and not only in principle. `audit_inprocess.jl` runs the same
 configurations both ways — standalone subprocess vs. PythonCall's embedded interpreter —
-and the embedded one is **consistently 5–10% slower** (median ratio 1.073 over 10
-configurations, range 1.053–1.102). That bias runs in the direction that flatters the
+and the embedded one is **consistently 5–10% slower** (median ratio 1.074 over 10
+configurations, range 1.052–1.102). That bias runs in the direction that flatters the
 Julia side, which is exactly the direction a benchmark author should not accept on
 trust. Hence the subprocess. Re-run the audit with:
 
@@ -139,20 +139,20 @@ between somata's exact-singular model and a slightly regularised one.
 
 ## Results
 
-25 EM iterations, median of 3 repeats, Apple Silicon, single-trial data. Full table in
-`results/somata_benchmark_results.csv`.
+25 EM iterations, median of 3 repeats, Apple Silicon, single-trial data, somata 0.5.6.
+Full table in `results/somata_benchmark_results.csv`.
 
 | latent dim | oscillator | autoregressive |
 |-----------:|-----------:|---------------:|
-| 2  | 27.4× | 26.8× |
-| 4  | 14.6× | 14.6× |
-| 5  | —     | 10.8× |
-| 8  | 6.7×  | 6.6×  |
-| 10 | —     | 2.5×  |
-| 16 | 1.8×  | —     |
-| 20 | —     | 1.5×  |
+| 2  | 27.6× | 28.3× |
+| 4  | 15.5× | 15.9× |
+| 5  | —     | 11.2× |
+| 8  | 7.2×  | 7.4×  |
+| 10 | —     | 2.6×  |
+| 16 | 2.0×  | —     |
+| 20 | —     | 1.7×  |
 
-Median across all 30 configurations: **8.4×**.
+Median across all 30 configurations: **9.0×**.
 
 The speedup tracks latent dimension, not sequence length — it is flat to within a few
 percent across a 20× range of `T` (500 → 10 000), while falling by more than an order of
@@ -160,6 +160,10 @@ magnitude from latent dim 2 to 20. At small latent dimensions the Python run is 
 by per-timestep interpreter overhead that Julia doesn't pay; as the state grows, both
 libraries converge on doing the same dense linear algebra and the gap narrows toward the
 BLAS floor.
+
+The two AR configurations with the largest spread across `T` (latent dim 10 at 14%, and
+latent dim 5 at 8%) are the ones whose absolute margin is smallest, where run-to-run
+variance is a larger fraction of the ratio; the other eight stay within 5%.
 
 ## Outputs
 

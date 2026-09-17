@@ -24,9 +24,9 @@ works verbatim for all of them. Subtypes differ only in *how the M-step is allow
 move those matrices*:
 
 - [`GaussianStateModel`](@ref): `A` and `Q` are unconstrained.
-- [`OscillatorStateModel`](@ref): `A` is block-diagonal with 2×2 damped-rotation blocks
+- [`Somata.OscillatorStateModel`](@ref): `A` is block-diagonal with 2×2 damped-rotation blocks
     `aᵢ·R(ωᵢ)` and `Q = blockdiag(σ²ᵢ·I₂)`.
-- [`AutoRegressiveStateModel`](@ref): `A` is block-diagonal with AR companion blocks and
+- [`Somata.AutoRegressiveStateModel`](@ref): `A` is block-diagonal with AR companion blocks and
     `Q` is zero except for one innovation variance per block.
 
 Consequently a constrained model only needs to provide its own
