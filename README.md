@@ -122,7 +122,7 @@ lds_true = LinearDynamicalSystem(osc; R=1.5)
 _, y = rand(StableRNG(1), lds_true, [3000])
 
 # Decomposed Oscillator Search: how many oscillators, and at what frequencies?
-dom = dosc(y[1], fs; osc_range=7)
+dom = dosc(y[1]; fs=fs, osc_range=7)
 ncomps(dom)                                              # 3 oscillators selected
 oscillator_frequencies(selected_model(dom).state_model)  # [2.09, 9.99, 22.15] Hz
 
