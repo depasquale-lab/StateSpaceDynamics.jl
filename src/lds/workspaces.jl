@@ -555,7 +555,9 @@ The `SmoothWorkspace` form forwards to the workspace's embedded
 """
 function compute_smooth_constants!(
     cc::SmoothConstants{WT}, lds::LinearDynamicalSystem{T,S,O}
-) where {WT<:Real,T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {
+    WT<:Real,T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}
+}
     A = lds.state_model.A
     Q = lds.state_model.Q
     P0 = lds.state_model.P0
@@ -627,7 +629,9 @@ end
 
 function compute_smooth_constants!(
     cc::SmoothConstants{WT}, lds::LinearDynamicalSystem{T,S,O}
-) where {WT<:Real,T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {
+    WT<:Real,T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}
+}
     A = lds.state_model.A
     Q = lds.state_model.Q
     P0 = lds.state_model.P0
@@ -685,7 +689,9 @@ end
 
 function compute_smooth_constants!(
     ws::SmoothWorkspace{WT}, lds::LinearDynamicalSystem{T,S,O}
-) where {WT<:Real,T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}}
+) where {
+    WT<:Real,T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}
+}
     return compute_smooth_constants!(ws.consts, lds)
 end
 

@@ -77,7 +77,9 @@ function state_loglikelihood!(
     x::AbstractMatrix{T},
     t::Int,
     ux::Union{Nothing,AbstractMatrix}=nothing,
-) where {T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:AbstractObservationModel{T0}}
+) where {
+    T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:AbstractObservationModel{T0}
+}
     if t == 1
         @views dxt .= x[:, 1] .- lds.state_model.x0
         _whiten!(cc.P0_PD.chol, dxt)
@@ -132,7 +134,9 @@ function joint_loglikelihood!(
     y::AbstractMatrix{T0},
     ux::Union{Nothing,AbstractMatrix}=nothing,
     uy::Union{Nothing,AbstractMatrix}=nothing,
-) where {T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:AbstractObservationModel{T0}}
+) where {
+    T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:AbstractObservationModel{T0}
+}
     tsteps = size(y, 2)
     @assert length(ll) == tsteps
 

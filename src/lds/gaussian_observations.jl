@@ -241,7 +241,9 @@ function observation_loglikelihood!(
     y::AbstractMatrix{T0},
     t::Int,
     uy::Union{Nothing,AbstractMatrix}=nothing,
-) where {T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:GaussianObservationModel{T0}}
+) where {
+    T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:GaussianObservationModel{T0}
+}
     C = lds.obs_model.C
     d = lds.obs_model.d
 
@@ -269,7 +271,9 @@ function observation_gradient!(
     y::AbstractMatrix{T0},
     t::Int,
     uy::Union{Nothing,AbstractMatrix}=nothing,
-) where {T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:GaussianObservationModel{T0}}
+) where {
+    T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:GaussianObservationModel{T0}
+}
     @views mul!(buf, lds.obs_model.C, x[:, t])
     if uy !== nothing
         @views mul!(buf, lds.obs_model.D, uy[:, t], one(T), one(T))
@@ -297,7 +301,9 @@ function observation_hessian!(
     t::Int,
     α::T=one(T),
     ::Union{Nothing,AbstractMatrix}=nothing,
-) where {T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:GaussianObservationModel{T0}}
+) where {
+    T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:GaussianObservationModel{T0}
+}
     @. out += α * cc.yt_given_xt
     return out
 end

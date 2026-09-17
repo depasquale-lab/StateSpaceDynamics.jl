@@ -1151,22 +1151,32 @@ function _slds_prior_logdensity(slds::SLDS{T}) where {T<:Real}
         om = lds.obs_model
         D = lds.latent_dim
 
-        if sm.Q_prior !== nothing
-            prior_term += iw_logprior_term(sm.Q, sm.Q_prior)
+        #=
+        Via the `_*_prior` accessors rather than the fields directly: regimes may be
+        structured state models (`Somata.OscillatorStateModel` and friends), which
+        declare no IW/MN priors at all and would throw a `FieldError` here. Those
+        models carry their own scalar priors, contributed by `_state_logprior`.
+        =#
+        q_prior = _q_prior(sm)
+        if q_prior !== nothing
+            prior_term += iw_logprior_term(sm.Q, q_prior)
         end
-        if sm.P0_prior !== nothing
-            prior_term += iw_logprior_term(sm.P0, sm.P0_prior)
+        p0_prior = _p0_prior(sm)
+        if p0_prior !== nothing
+            prior_term += iw_logprior_term(sm.P0, p0_prior)
         end
-        if sm.x0_prior !== nothing
-            prior_term += mn_logprior_term(reshape(sm.x0, :, 1), sm.P0, sm.x0_prior)
+        x0_prior = _x0_prior(sm)
+        if x0_prior !== nothing
+            prior_term += mn_logprior_term(reshape(sm.x0, :, 1), sm.P0, x0_prior)
         end
-        if sm.AB_prior !== nothing
+        ab_prior = _ab_prior(sm)
+        if ab_prior !== nothing
             ux_dim = lds.ux_dim
             W_ab = Matrix{T}(undef, D, D + 1 + ux_dim)
             @views W_ab[:, 1:D] .= sm.A
             @views W_ab[:, D + 1] .= sm.b
             ux_dim > 0 && (@views W_ab[:, (D + 2):end] .= sm.B)
-            prior_term += mn_logprior_term(W_ab, sm.Q, sm.AB_prior)
+            prior_term += mn_logprior_term(W_ab, sm.Q, ab_prior)
         end
 
         if om isa GaussianObservationModel{T}

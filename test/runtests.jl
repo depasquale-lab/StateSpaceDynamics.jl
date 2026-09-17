@@ -430,7 +430,7 @@ using SSDTest
             @testset "Smoother and workspaces" begin
                 test_structured_smooth()
                 test_structured_ragged_multitrial()
-                test_kalman_workspace_constructible_for_structured()
+                test_elbo_evaluable_for_structured()
                 test_state_prior_accessors()
             end
 

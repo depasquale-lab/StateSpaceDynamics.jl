@@ -176,10 +176,10 @@ function _osc_suff_stats(lds, y)
         Float64, lds.latent_dim, lds.obs_dim, maximum(tsteps); ntrials=length(y)
     )
     pool = [sws]
-    empty_u = [zeros(Float64, 0, t) for t in tsteps]
     suf = StateSpaceDynamics._initialize_td_sufficient_statistics(Float64, lds, tsteps)
-    StateSpaceDynamics._td_init_const_blocks!(sws, lds, tsteps, y, empty_u, empty_u)
-    StateSpaceDynamics.estep!(lds, suf, tfs, y, empty_u, empty_u, pool)
+    data = StateSpaceDynamics.Data(lds, y)
+    StateSpaceDynamics._td_init_const_blocks!(sws, lds, data)
+    StateSpaceDynamics.estep!(lds, suf, tfs, data, pool)
     return suf, sws
 end
 

@@ -561,7 +561,7 @@ function _bt_inverse_logdet_exact!(
     end
 
     # Diagonal blocks -> p_smooth[:,:,i] via the SPD closed form
-    # `Σᵢ = (Bᵢ - Aᵢ₋₁·Dᵢ - Cᵢ·Eᵢ₊₁)⁻¹`. 
+    # `Σᵢ = (Bᵢ - Aᵢ₋₁·Dᵢ - Cᵢ·Eᵢ₊₁)⁻¹`.
     for i in 1:n
         Ai = (i == 1) ? Z : A[i - 1]
         Ci = (i <= length(C)) ? C[i] : Z
@@ -961,6 +961,12 @@ function block_tridiagonal_sample!(
     return x
 end
 
+#=
+Pack the upper triangle of a symmetric block-tridiagonal matrix into
+LAPACK banded storage (`uplo='U'`, bandwidth `kd = 2·bs - 1`).
+`AB[kd+1+i-j, j] = H[i, j]` for `max(1, j-kd) ≤ i ≤ j`. Only the first
+`bs*n_blocks` columns and `kd+1` rows of `AB` are touched.
+=#
 """
     block_tridiagonal_solve!(x, A, B, C, b, ws)
 
@@ -984,12 +990,6 @@ potentially large sparse LU.
 - `b::AbstractVector{T}`: Right-hand side vector (length n*bs)
 - `ws::BlockTridiagonalWorkspace{T}`: Workspace with temp buffers
 """
-#=
-Pack the upper triangle of a symmetric block-tridiagonal matrix into
-LAPACK banded storage (`uplo='U'`, bandwidth `kd = 2·bs - 1`).
-`AB[kd+1+i-j, j] = H[i, j]` for `max(1, j-kd) ≤ i ≤ j`. Only the first
-`bs*n_blocks` columns and `kd+1` rows of `AB` are touched.
-=#
 @inline function _pack_block_tridiag_banded!(
     AB::AbstractMatrix{T},
     diag_blocks::AbstractVector{<:AbstractMatrix{T}},

@@ -68,7 +68,9 @@ function joint_loglikelihood!(
     lognorm_t::AbstractVector{<:Real}=_poisson_lognorm_t(y),
     ux::Union{Nothing,AbstractMatrix}=nothing,
     uy::Union{Nothing,AbstractMatrix}=nothing,
-) where {T<:Real,TM<:Real,S<:AbstractLinearGaussianStateModel{TM},O<:PoissonObservationModel{TM}}
+) where {
+    T<:Real,TM<:Real,S<:AbstractLinearGaussianStateModel{TM},O<:PoissonObservationModel{TM}
+}
     tsteps = size(y, 2)
 
     C = plds.obs_model.C
@@ -111,7 +113,9 @@ Per-timestep complete-data log-likelihood of a Poisson LDS for a single trial
 """
 function joint_loglikelihood(
     plds::LinearDynamicalSystem{T,S,O}, x::AbstractMatrix{U}, y::AbstractMatrix{T}
-) where {U<:Real,T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {
+    U<:Real,T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}
+}
     R = promote_type(T, U)
     tsteps = size(y, 2)
 

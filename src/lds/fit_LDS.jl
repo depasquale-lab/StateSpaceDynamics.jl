@@ -58,7 +58,9 @@ function joint_loglikelihood!(
     y::AbstractMatrix{T0},
     ux::Union{Nothing,AbstractMatrix{T0}}=nothing,
     uy::Union{Nothing,AbstractMatrix{T0}}=nothing,
-) where {T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:GaussianObservationModel{T0}}
+) where {
+    T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:GaussianObservationModel{T0}
+}
     ll_vec = view(ws.opt.ll_vec, 1:size(y, 2))
     return joint_loglikelihood!(ll_vec, ws, ws.consts, lds, x, y, ux, uy)
 end
@@ -70,7 +72,13 @@ function joint_loglikelihood(
     y::AbstractMatrix{YT},
     ux::Union{Nothing,AbstractMatrix{YT}}=nothing,
     uy::Union{Nothing,AbstractMatrix{YT}}=nothing,
-) where {T<:Real,YT<:Real,XT<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {
+    T<:Real,
+    YT<:Real,
+    XT<:Real,
+    S<:AbstractLinearGaussianStateModel{T},
+    O<:GaussianObservationModel{T},
+}
     tsteps = size(y, 2)
     WT = promote_type(T, YT, XT)
     ws = SmoothWorkspace(WT, lds.latent_dim, lds.obs_dim, tsteps; sparse_hessian=false)
@@ -975,7 +983,7 @@ entries, which makes ragged multi-trial input free.
 """
 function _filter_cov_pass(
     lds::LinearDynamicalSystem{T,SM,OM}, T_max::Int
-) where {T<:Real,SM<:GaussianStateModel{T},OM<:GaussianObservationModel{T}}
+) where {T<:Real,SM<:AbstractLinearGaussianStateModel{T},OM<:GaussianObservationModel{T}}
     A = lds.state_model.A
     C = lds.obs_model.C
     D = lds.latent_dim
@@ -1025,7 +1033,7 @@ function _filter_ll_trial(
     uy::AbstractMatrix{T},
     S_chol::Vector{Cholesky{T,Matrix{T}}},
     K::Vector{Matrix{T}},
-) where {T<:Real,SM<:GaussianStateModel{T},OM<:GaussianObservationModel{T}}
+) where {T<:Real,SM<:AbstractLinearGaussianStateModel{T},OM<:GaussianObservationModel{T}}
     A = lds.state_model.A
     b = lds.state_model.b
     B = lds.state_model.B
@@ -1104,7 +1112,7 @@ per-observation score that is comparable across configurations.
 """
 function StatsAPI.loglikelihood(
     lds::LinearDynamicalSystem{T,SM,OM}, y::Observations{T}; ux=nothing, uy=nothing
-) where {T<:Real,SM<:GaussianStateModel{T},OM<:GaussianObservationModel{T}}
+) where {T<:Real,SM<:AbstractLinearGaussianStateModel{T},OM<:GaussianObservationModel{T}}
     data = Data(lds, y; ux=ux, uy=uy)
 
     S_chol, K = _filter_cov_pass(lds, maximum(data.tsteps))

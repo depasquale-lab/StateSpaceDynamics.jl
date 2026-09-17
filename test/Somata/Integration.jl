@@ -391,19 +391,25 @@ function test_structured_ragged_multitrial()
 end
 
 """
-`KalmanWorkspace` reads the IW/MN priors off the state model. It must go through the
-`_q_prior` / `_p0_prior` / `_ab_prior` accessors so it stays constructible for state
-models that declare no such fields.
+The ELBO reads the state model's IW/MN priors. It must do so through
+`_state_logprior` — which dispatches on the state-model type — rather than touching
+`state_model.Q_prior` and friends directly, so it stays evaluable for state models that
+declare no such fields.
+
+(This previously asserted the same property of the `KalmanWorkspace` constructor, which
+was the prior-reading site before that path was retired.)
 """
-function test_kalman_workspace_constructible_for_structured()
+function test_elbo_evaluable_for_structured()
     fs = 100.0
     for sm in (
         OscillatorStateModel(; a=[0.98], freq=[10.0], σ²=[1.0], fs=fs),
         AutoRegressiveStateModel(; coeff=[0.6, -0.3], σ²=1.0),
     )
         lds = LinearDynamicalSystem(sm; R=0.1)
-        ws = StateSpaceDynamics.KalmanWorkspace(lds, 100, 1)
-        @test ws isa StateSpaceDynamics.KalmanWorkspace
+        _, y = rand(MersenneTwister(4130), lds, 200)
+        val = elbo(lds, y)
+        @test val isa Float64
+        @test isfinite(val)
     end
     return nothing
 end
@@ -418,6 +424,9 @@ function test_state_prior_accessors()
         @test StateSpaceDynamics._q_prior(sm) === nothing
         @test StateSpaceDynamics._p0_prior(sm) === nothing
         @test StateSpaceDynamics._ab_prior(sm) === nothing
+        # `OscillatorStateModel` does not override `update_initial_state_mean!`, so the
+        # generic update runs for it and reads this accessor.
+        @test StateSpaceDynamics._x0_prior(sm) === nothing
     end
 
     # A GaussianStateModel reports whatever it was given.
@@ -513,7 +522,7 @@ function test_structured_inputs_refused()
         u = [randn(MersenneTwister(3501), 1, 200)]
         yv = [randn(MersenneTwister(3502), 1, 200)]
         err = try
-            fit!(lds, yv; latent_inputs=u, max_iter=2, progress=false)
+            fit!(lds, yv; ux=u, max_iter=2, progress=false)
             nothing
         catch e
             e

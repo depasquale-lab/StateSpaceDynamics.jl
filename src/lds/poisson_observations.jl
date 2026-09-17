@@ -211,7 +211,9 @@ function observation_loglikelihood!(
     y::AbstractMatrix{T0},
     t::Int,
     uy::Union{Nothing,AbstractMatrix}=nothing,
-) where {T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:PoissonObservationModel{T0}}
+) where {
+    T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:PoissonObservationModel{T0}
+}
     C = lds.obs_model.C
     d = lds.obs_model.d
 
@@ -245,7 +247,9 @@ function observation_gradient!(
     y::AbstractMatrix{T0},
     t::Int,
     uy::Union{Nothing,AbstractMatrix}=nothing,
-) where {T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:PoissonObservationModel{T0}}
+) where {
+    T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:PoissonObservationModel{T0}
+}
     C = lds.obs_model.C
     d = lds.obs_model.d
     @views mul!(buf, C, x[:, t])
@@ -276,7 +280,9 @@ function observation_hessian!(
     t::Int,
     α::T=one(T),
     uy::Union{Nothing,AbstractMatrix}=nothing,
-) where {T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:PoissonObservationModel{T0}}
+) where {
+    T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:PoissonObservationModel{T0}
+}
     C = lds.obs_model.C
     d = lds.obs_model.d
     obs_dim, latent_dim = size(C)
