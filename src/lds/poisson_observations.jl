@@ -34,7 +34,7 @@ function Q_obs!(
     y::AbstractMatrix{T},                         # obs_dim × T
     uy::Union{Nothing,AbstractMatrix}=nothing;    # obs inputs (uy_dim × T) or nothing
     weights::Union{Nothing,AbstractVector{T}}=nothing,
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     d = plds.obs_model.d
     C = plds.obs_model.C
     D = plds.obs_model.D
@@ -102,7 +102,7 @@ function update_observation_model!(
     sws_pool::Vector{SmoothWorkspace{T}},
     w::Union{Nothing,AbstractVector{<:AbstractVector{T}}}=nothing;
     uy::Union{Nothing,AbstractVector{<:AbstractMatrix{T}}}=nothing,
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     plds.fit_bool[5] || return nothing
 
     sws = sws_pool[1]       # f(params) is sequential; one workspace suffices
@@ -211,7 +211,7 @@ function observation_loglikelihood!(
     y::AbstractMatrix{T0},
     t::Int,
     uy::Union{Nothing,AbstractMatrix}=nothing,
-) where {T<:Real,T0<:Real,S<:GaussianStateModel{T0},O<:PoissonObservationModel{T0}}
+) where {T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:PoissonObservationModel{T0}}
     C = lds.obs_model.C
     d = lds.obs_model.d
 
@@ -245,7 +245,7 @@ function observation_gradient!(
     y::AbstractMatrix{T0},
     t::Int,
     uy::Union{Nothing,AbstractMatrix}=nothing,
-) where {T<:Real,T0<:Real,S<:GaussianStateModel{T0},O<:PoissonObservationModel{T0}}
+) where {T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:PoissonObservationModel{T0}}
     C = lds.obs_model.C
     d = lds.obs_model.d
     @views mul!(buf, C, x[:, t])
@@ -276,7 +276,7 @@ function observation_hessian!(
     t::Int,
     α::T=one(T),
     uy::Union{Nothing,AbstractMatrix}=nothing,
-) where {T<:Real,T0<:Real,S<:GaussianStateModel{T0},O<:PoissonObservationModel{T0}}
+) where {T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:PoissonObservationModel{T0}}
     C = lds.obs_model.C
     d = lds.obs_model.d
     obs_dim, latent_dim = size(C)

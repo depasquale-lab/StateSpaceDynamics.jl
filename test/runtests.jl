@@ -6,6 +6,7 @@ using ForwardDiff
 using JET
 using JuliaFormatter
 using LinearAlgebra
+using Logging
 using MAT
 using Optim
 using PDMats
@@ -15,6 +16,9 @@ using Random
 using StableRNGs
 using StateSpaceDynamics
 const SSD = StateSpaceDynamics
+# The `Somata` submodule is opt-in — `using StateSpaceDynamics` does not export its
+# symbols. This is exactly the line a user writes to reach the oscillator / AR models.
+using StateSpaceDynamics.Somata
 using SparseArrays
 using StatsFuns
 using SpecialFunctions
@@ -22,6 +26,11 @@ using Test
 
 # Run docs/examples headless (no display window).
 ENV["GKSwstype"] = "100"
+
+# Keep the `Somata` attribution notice out of the test log — it would otherwise be
+# emitted once, at whichever test builds the first structured model. The notice itself
+# is covered by `test_somata_license_notice`, which clears and restores this variable.
+ENV["SSD_SOMATA_QUIET"] = "1"
 
 # In-repo sub-package of assertion helpers shared by `docs/examples/`
 # tutorials. Pattern lifted from HiddenMarkovModels.jl's `HMMTest`.
@@ -267,6 +276,209 @@ using SSDTest
         end
     end
 
+    # Structured state models ported from somata (oscillators, AR(p))
+    @testset verbose = true "Somata" begin
+        @testset verbose = true "Oscillator" begin
+            include("Somata/Oscillator.jl")
+
+            @testset "Construction" begin
+                test_osc_construction_from_omega()
+                test_osc_construction_from_hz()
+                test_osc_construction_validation()
+                test_osc_rotation_helpers()
+                test_osc_lds_wrapper()
+                test_osc_to_gaussian_state_model()
+            end
+
+            @testset "M-step" begin
+                test_osc_mstep_matches_numerical_optimum()
+                test_osc_mstep_preserves_structure()
+                test_osc_fit_bool_gating()
+            end
+
+            @testset "EM Algorithm" begin
+                test_osc_em_recovers_parameters()
+                test_osc_em_multi_component_multi_trial()
+                test_osc_em_recovers_P0()
+                test_osc_constrained_elbo_below_unconstrained()
+            end
+
+            @testset "Priors" begin
+                test_osc_vm_prior_pulls_frequency()
+                test_osc_ig_prior_shrinks_variance()
+                test_osc_per_component_priors()
+                test_osc_prior_expansion()
+                test_osc_prior_helpers()
+            end
+
+            @testset "Theoretical Spectra" begin
+                test_osc_theoretical_spectrum()
+                test_osc_theoretical_phase()
+                test_osc_spectral_coeff_degenerate_cases()
+            end
+
+            @testset "Pretty Printing" begin
+                test_osc_show()
+            end
+        end
+
+        @testset verbose = true "AutoRegressive" begin
+            include("Somata/AutoRegressive.jl")
+
+            @testset "Construction" begin
+                test_ar_construction_single()
+                test_ar_construction_scalar_coeff()
+                test_ar_construction_multi_component()
+                test_ar_construction_validation()
+                test_ar_lds_wrapper()
+                test_ar_to_gaussian_state_model()
+            end
+
+            @testset "M-step" begin
+                test_ar_mstep_matches_numerical_optimum()
+                test_ar_mstep_preserves_structure()
+                test_ar_fit_bool_gating()
+            end
+
+            @testset "EM Algorithm" begin
+                test_ar_em_recovers_parameters()
+                test_ar_em_ar1()
+                test_ar_em_mixed_orders()
+                test_ar_q_floor_does_not_perturb_fit()
+                test_ar_constrained_elbo_below_unconstrained()
+            end
+
+            @testset "Priors" begin
+                test_ar_ig_prior_shrinks_variance()
+                test_ar_per_component_priors()
+            end
+
+            @testset "Pretty Printing" begin
+                test_ar_show()
+            end
+        end
+
+        @testset verbose = true "Composite" begin
+            include("Somata/Composite.jl")
+
+            @testset "Construction" begin
+                test_composite_construction()
+                test_composite_plus_flattens()
+                test_composite_construction_validation()
+                test_composite_lds_wrapper()
+                test_composite_to_gaussian_state_model()
+            end
+
+            @testset "M-step" begin
+                test_composite_mstep_matches_numerical_optimum()
+                test_composite_mstep_preserves_structure()
+                test_composite_fit_bool_gating()
+            end
+
+            @testset "EM Algorithm" begin
+                test_composite_single_component_matches_standalone()
+                test_composite_em_recovers_parameters()
+                test_composite_order_invariance()
+                test_composite_elbo_below_unconstrained()
+            end
+
+            @testset "Priors" begin
+                test_composite_priors_contribute()
+            end
+
+            @testset "Generic machinery" begin
+                test_composite_generic_paths()
+                test_composite_type_preservation()
+                test_composite_inputs_refused()
+            end
+
+            @testset "Pretty Printing" begin
+                test_composite_show()
+            end
+        end
+
+        @testset verbose = true "Integration" begin
+            include("Somata/Integration.jl")
+
+            @testset "Switching (SLDS)" begin
+                test_slds_osc_construction()
+                test_slds_osc_sampling()
+                test_slds_osc_fit()
+                test_slds_osc_fit_with_priors()
+                test_slds_ar_fit()
+                test_slds_regimes_must_share_state_model_type()
+            end
+
+            @testset "Poisson observations" begin
+                test_poisson_obs_with_oscillator_latent()
+                test_poisson_obs_with_ar_latent()
+                test_poisson_obs_state_prior_contributes()
+            end
+
+            @testset "Marginal log-likelihood" begin
+                test_structured_loglikelihood_matches_gaussian_equivalent()
+                test_structured_converged_elbo_equals_marginal_loglikelihood()
+                test_structured_loglikelihood_increases_over_em()
+                test_structured_loglikelihood_shapes_and_aliases()
+            end
+
+            @testset "Structured blocks / steady state" begin
+                test_structured_state_block_sizes()
+                test_structured_steady_state_fit()
+            end
+
+            @testset "Smoother and workspaces" begin
+                test_structured_smooth()
+                test_structured_ragged_multitrial()
+                test_kalman_workspace_constructible_for_structured()
+                test_state_prior_accessors()
+            end
+
+            @testset "Type preservation" begin
+                test_structured_type_preservation()
+            end
+
+            @testset "Unsupported inputs" begin
+                test_structured_inputs_refused()
+            end
+
+            @testset "License notice" begin
+                test_somata_license_notice()
+            end
+        end
+
+        @testset verbose = true "Oscillator Search (dOsc)" begin
+            include("Somata/OscillatorSearch.jl")
+
+            @testset "Building blocks" begin
+                test_dosc_fit_ar()
+                test_dosc_estimate_r()
+                test_dosc_initialize_allosc()
+                test_dosc_find_knee()
+                test_dosc_ebic()
+                test_dosc_innovations()
+            end
+
+            @testset "Search" begin
+                test_dosc_search()
+                test_dosc_model_select()
+                test_dosc_options()
+                test_dosc_spec_show()
+            end
+
+            @testset "Frequency range and sampling rate" begin
+                test_dosc_no_sampling_rate()
+                test_dosc_low_sampling_rate()
+                test_dosc_near_dc_candidates()
+            end
+
+            @testset "Residual diagnostics" begin
+                test_residual_diagnostics()
+                test_diagnose_residuals()
+            end
+        end
+    end
+
     # Optimization primitives (line search + Newton)
     @testset verbose = true "Optimization" begin
         include("Optimization/Optimization.jl")
@@ -291,6 +503,15 @@ using SSDTest
             test_block_tridiagonal_inverse_logdet()
             test_block_tridiagonal_solve()
             test_block_tridiagonal_solve_spd()
+        end
+
+        @testset "Structured blocks" begin
+            test_block_diagonal_matrix()
+            test_uniform_blocks()
+        end
+
+        @testset "Steady-state block tridiagonal" begin
+            test_block_tridiagonal_steady_state()
         end
 
         @testset "Covariance info-form update" begin

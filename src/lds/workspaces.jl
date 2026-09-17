@@ -495,6 +495,13 @@ Construct a preallocated `SmoothWorkspace` for the full LDS EM pipeline.
 
 Either of `ux_dim` / `uy_dim` being zero (the default) means no inputs — buffers
 fit `[A b]` and/or `[C d]` only.
+
+- `sparse_hessian` forwards to [`BlockTridiagonalWorkspace`](@ref). Pass `false`
+  on Gaussian paths, which never read the CSC Hessian mirror; the Poisson/PLDS
+  path needs the default `true` because `block_tridgm!` writes into it.
+- `steady_state_tol` forwards to [`BlockTridiagonalWorkspace`](@ref), opting the
+  smoother's covariance pass into the steady-state fast path. `0` (default) keeps
+  the exact recursions.
 """
 function SmoothWorkspace(
     ::Type{T},
@@ -504,6 +511,8 @@ function SmoothWorkspace(
     ux_dim::Int=0,
     uy_dim::Int=0,
     ntrials::Int=1,
+    sparse_hessian::Bool=true,
+    steady_state_tol::Real=0,
 ) where {T<:Real}
     batched = if ntrials > 1
         BatchedBuffers(T, latent_dim, obs_dim, tsteps, ntrials; ux_dim=ux_dim, uy_dim=uy_dim)
@@ -511,7 +520,13 @@ function SmoothWorkspace(
         nothing
     end
     return SmoothWorkspace{T}(
-        BlockTridiagonalWorkspace(T, latent_dim, tsteps),                                   # block tridiagonal solver storage (e-step)
+        BlockTridiagonalWorkspace(
+            T,
+            latent_dim,
+            tsteps;
+            sparse_hessian=sparse_hessian,
+            steady_state_tol=steady_state_tol,
+        ),                                                                                  # block tridiagonal solver storage (e-step)
         SmoothConstants(T, latent_dim, obs_dim),                                            # Cholesky-derived model constants (e-step)
         NewtonBuffers(T, latent_dim, obs_dim, tsteps),                                      # Newton solver buffers (e-step)
         RegressionBuffers(T, latent_dim, obs_dim; ux_dim=ux_dim, uy_dim=uy_dim),            # Buffers for m-step regression updates
@@ -540,7 +555,7 @@ The `SmoothWorkspace` form forwards to the workspace's embedded
 """
 function compute_smooth_constants!(
     cc::SmoothConstants{WT}, lds::LinearDynamicalSystem{T,S,O}
-) where {WT<:Real,T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {WT<:Real,T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     A = lds.state_model.A
     Q = lds.state_model.Q
     P0 = lds.state_model.P0
@@ -612,7 +627,7 @@ end
 
 function compute_smooth_constants!(
     cc::SmoothConstants{WT}, lds::LinearDynamicalSystem{T,S,O}
-) where {WT<:Real,T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {WT<:Real,T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     A = lds.state_model.A
     Q = lds.state_model.Q
     P0 = lds.state_model.P0
@@ -670,7 +685,7 @@ end
 
 function compute_smooth_constants!(
     ws::SmoothWorkspace{WT}, lds::LinearDynamicalSystem{T,S,O}
-) where {WT<:Real,T<:Real,S<:GaussianStateModel{T},O<:AbstractObservationModel{T}}
+) where {WT<:Real,T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}}
     return compute_smooth_constants!(ws.consts, lds)
 end
 
@@ -769,7 +784,10 @@ end
 # (Absorbed from the former common.jl.)
 # =============================================================================
 
-function _extract_state_params(state_model::GaussianStateModel{T}) where {T}
+# Every `AbstractLinearGaussianStateModel` exposes the same six dynamics fields by
+# contract (see that type's docstring), so this unpacking is shared by the structured
+# `Somata` models rather than specific to the unconstrained `GaussianStateModel`.
+function _extract_state_params(state_model::AbstractLinearGaussianStateModel{T}) where {T}
     return (
         A=state_model.A,
         B=state_model.B,
@@ -787,7 +805,7 @@ Initialize a per-trial `FilterSmooth` buffer sized for `tsteps` timesteps.
 """
 function initialize_FilterSmooth(
     model::LinearDynamicalSystem{T,S,O}, tsteps::Int; cov_alias::Bool=false
-) where {T<:Real,S<:GaussianStateModel{T},O<:AbstractObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}}
     D = model.latent_dim
     if cov_alias
         p_smooth = zeros(T, 0, 0, 0)
@@ -829,7 +847,7 @@ function initialize_FilterSmooth(
     model::LinearDynamicalSystem{T,S,O},
     tsteps_per_trial::AbstractVector{<:Integer};
     cov_alias::Bool=false,
-) where {T<:Real,S<:GaussianStateModel{T},O<:AbstractObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}}
     # if tsteps_per_trial has varying lengths, we can't alias the cov caches to a shared zero-array
     if cov_alias && length(unique(tsteps_per_trial)) != 1
         throw(
