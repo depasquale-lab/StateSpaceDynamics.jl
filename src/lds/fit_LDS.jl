@@ -58,7 +58,9 @@ function joint_loglikelihood!(
     y::AbstractMatrix{T0},
     ux::Union{Nothing,AbstractMatrix{T0}}=nothing,
     uy::Union{Nothing,AbstractMatrix{T0}}=nothing,
-) where {T<:Real,T0<:Real,S<:GaussianStateModel{T0},O<:GaussianObservationModel{T0}}
+) where {
+    T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:GaussianObservationModel{T0}
+}
     ll_vec = view(ws.opt.ll_vec, 1:size(y, 2))
     return joint_loglikelihood!(ll_vec, ws, ws.consts, lds, x, y, ux, uy)
 end
@@ -70,10 +72,16 @@ function joint_loglikelihood(
     y::AbstractMatrix{YT},
     ux::Union{Nothing,AbstractMatrix{YT}}=nothing,
     uy::Union{Nothing,AbstractMatrix{YT}}=nothing,
-) where {T<:Real,YT<:Real,XT<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {
+    T<:Real,
+    YT<:Real,
+    XT<:Real,
+    S<:AbstractLinearGaussianStateModel{T},
+    O<:GaussianObservationModel{T},
+}
     tsteps = size(y, 2)
     WT = promote_type(T, YT, XT)
-    ws = SmoothWorkspace(WT, lds.latent_dim, lds.obs_dim, tsteps)
+    ws = SmoothWorkspace(WT, lds.latent_dim, lds.obs_dim, tsteps; sparse_hessian=false)
     compute_smooth_constants!(ws, lds)
     return joint_loglikelihood!(ws, lds, x, y, ux, uy)
 end
@@ -119,7 +127,7 @@ For multi-trial `y`: `Vector`s of the above, one entry per trial.
 """
 function smooth(
     lds::LinearDynamicalSystem{T,S,O}, y::Observations{T}; ux=nothing, uy=nothing
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     data = Data(lds, y; ux=ux, uy=uy)
     tfs = _smooth_data(lds, data)
     return _collect_smooth_output(tfs, y)
@@ -134,12 +142,13 @@ one carries O(D²·T) of block-tridiagonal storage.
 =#
 function _smooth_data(
     lds::LinearDynamicalSystem{T,S,O}, data::Data{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     tfs = initialize_FilterSmooth(lds, data.tsteps)::TrialFilterSmooth{T}
     npool = min(Threads.maxthreadid(), length(data.y))
     sws_pool = [
-        SmoothWorkspace(T, lds.latent_dim, lds.obs_dim, maximum(data.tsteps)) for
-        _ in 1:npool
+        SmoothWorkspace(
+            T, lds.latent_dim, lds.obs_dim, maximum(data.tsteps); sparse_hessian=false
+        ) for _ in 1:npool
     ]
     smooth!(lds, tfs, data, sws_pool)
     return tfs
@@ -185,7 +194,7 @@ function smooth!(
     sws::SmoothWorkspace{T},
     ux::AbstractMatrix{T},
     uy::AbstractMatrix{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     tsteps, D = size(y, 2), lds.latent_dim
     n_active = D * tsteps
     btd = sws.btd
@@ -247,7 +256,7 @@ function smooth!(
     fs::FilterSmooth{T},
     y::AbstractMatrix{T},
     sws::SmoothWorkspace{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     tsteps = size(y, 2)
     ux = zeros(T, 0, tsteps)
     uy = zeros(T, 0, tsteps)
@@ -274,7 +283,7 @@ function smooth!(
     tfs::TrialFilterSmooth{T},
     data::Data{T},
     sws_pool::Vector{SmoothWorkspace{T}},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     y = data.y
     ux = data.ux
     uy = data.uy
@@ -374,7 +383,7 @@ identical for every trial because it depends only on the covariances.
 """
 function _precompute_shared_cov!(
     sws::SmoothWorkspace{T}, lds::LinearDynamicalSystem{T,S,O}, tsteps::Int
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     D = lds.latent_dim
     btd = sws.btd
     # Hoist `p_smooth_shared` with a concrete eltype so the `Symmetrize!`
@@ -434,7 +443,7 @@ function _smooth_mean_only!(
     ux::AbstractMatrix{T},
     uy::AbstractMatrix{T},
     source_sws::SmoothWorkspace{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     tsteps, D = size(y, 2), lds.latent_dim
     n_active = D * tsteps
 
@@ -488,7 +497,7 @@ function gradient_batched!(
     y::AbstractArray{T,3},
     ux::AbstractArray{T,3},
     uy::AbstractArray{T,3},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     tsteps = size(x, 2)
     A = lds.state_model.A
     b = lds.state_model.b
@@ -608,7 +617,7 @@ cache and `sws.batched.data_valid[] == true` (data was stacked at fit entry).
 """
 function _smooth_mean_only_batched!(
     lds::LinearDynamicalSystem{T,S,O}, tfs::TrialFilterSmooth{T}, sws::SmoothWorkspace{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     ntrials = length(tfs)
     D = lds.latent_dim
     tsteps = size(tfs[1].x_smooth, 2)
@@ -645,7 +654,7 @@ function smooth!(
     tfs::TrialFilterSmooth{T},
     y::AbstractVector{<:AbstractMatrix{T}},
     sws_pool::Vector{SmoothWorkspace{T}},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     data = Data(lds, y)
     return smooth!(lds, tfs, data, sws_pool)
 end
@@ -666,7 +675,7 @@ function estep!(
     tfs::TrialFilterSmooth{T},
     data::Data{T},
     sws_pool::Vector{SmoothWorkspace{T}},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
 
     # smooth each trial
     smooth!(lds, tfs, data, sws_pool)
@@ -689,43 +698,28 @@ function elbo!(
     suf::SufficientStatistics{T},
     sws::SmoothWorkspace{T},
     total_entropy::T,
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     Q_total = Q_state!(sws, lds, suf) + Q_obs!(sws, lds, suf)
 
-    prior_term = zero(T)
-    if lds.state_model.Q_prior !== nothing
-        prior_term += iw_logprior_term(lds.state_model.Q, lds.state_model.Q_prior)
-    end
-    if lds.state_model.P0_prior !== nothing
-        prior_term += iw_logprior_term(lds.state_model.P0, lds.state_model.P0_prior)
-    end
-    if lds.state_model.x0_prior !== nothing
-        prior_term += mn_logprior_term(
-            reshape(lds.state_model.x0, :, 1), lds.state_model.P0, lds.state_model.x0_prior
-        )
-    end
+    #=
+    State-side priors dispatch on the state-model type: an unconstrained
+    `GaussianStateModel` contributes IW terms on (Q, P0), an MN term on x0 and one on
+    [A b B], while the structured `Somata` models contribute VM/IG terms on their own
+    scalar parameters. Reading `state_model.Q_prior` directly here would throw a
+    `FieldError` for any state model that does not declare that field.
+    =#
+    prior_term = _state_logprior(lds, suf, sws)
     if lds.obs_model.R_prior !== nothing
         prior_term += iw_logprior_term(lds.obs_model.R, lds.obs_model.R_prior)
     end
 
     #=
-    MN-prior log-prior contributions for [A b B] (dynamics) and [C d D] (obs).
-    Required for ELBO monotonicity under MN priors — the M-step's `mn_map`
-    update + the IW posterior scale modification together maximize the
-    MAP objective, but without this term the displayed ELBO drops the
-    MN-quadratic piece and can appear non-monotone.
+    MN-prior log-prior contribution for [C d D] (obs). Required for ELBO monotonicity
+    under MN priors — the M-step's `mn_map` update + the IW posterior scale
+    modification together maximize the MAP objective, but without this term the
+    displayed ELBO drops the MN-quadratic piece and can appear non-monotone. The
+    matching [A b B] term is contributed by `_state_logprior` above.
     =#
-    if lds.state_model.AB_prior !== nothing
-        D = lds.latent_dim
-        ux_dim = lds.ux_dim
-        W_ab = view(sws.reg.AB, :, 1:(D + 1 + ux_dim))
-        copyto!(view(W_ab, :, 1:D), lds.state_model.A)
-        copyto!(view(W_ab, :, D + 1), lds.state_model.b)
-        if ux_dim > 0
-            copyto!(view(W_ab, :, (D + 2):(D + 1 + ux_dim)), lds.state_model.B)
-        end
-        prior_term += mn_logprior_term(W_ab, lds.state_model.Q, lds.state_model.AB_prior)
-    end
     if lds.obs_model.CD_prior !== nothing
         D = lds.latent_dim
         uy_dim = lds.uy_dim
@@ -766,7 +760,7 @@ Returns a scalar.
 """
 function elbo(
     lds::LinearDynamicalSystem{T,S,O}, y::Observations{T}; ux=nothing, uy=nothing
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     data = Data(lds, y; ux=ux, uy=uy)
     tfs = initialize_FilterSmooth(lds, data.tsteps)::TrialFilterSmooth{T}
     npool = min(Threads.maxthreadid(), length(data.y))
@@ -778,6 +772,7 @@ function elbo(
             maximum(data.tsteps);
             ux_dim=lds.ux_dim,
             uy_dim=lds.uy_dim,
+            sparse_hessian=false,
         ) for _ in 1:npool
     ]
     suf = _initialize_td_sufficient_statistics(T, lds, data.tsteps)
@@ -799,7 +794,7 @@ EM iteration after `_aggregate_td_suff_stats!`.
 """
 function mstep!(
     lds::LinearDynamicalSystem{T,S,O}, suf::SufficientStatistics{T}, sws::SmoothWorkspace{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     update_initial_state_mean!(lds, suf)
     update_initial_state_covariance!(lds, suf, sws)
     update_A_b!(lds, suf, sws)
@@ -842,9 +837,17 @@ function fit!(
     progress::Bool=true,
     ux=nothing,
     uy=nothing,
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+    steady_state_tol::Real=0,
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     data = Data(lds, y; ux=ux, uy=uy)
-    return _fit_tridiag!(lds, data; max_iter=max_iter, tol=tol, progress=progress)
+    return _fit_tridiag!(
+        lds,
+        data;
+        max_iter=max_iter,
+        tol=tol,
+        progress=progress,
+        steady_state_tol=steady_state_tol,
+    )
 end
 
 function _fit_tridiag!(
@@ -853,7 +856,8 @@ function _fit_tridiag!(
     max_iter::Int=100,
     tol::Float64=1e-6,
     progress::Bool=true,
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+    steady_state_tol::Real=0,
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     tsteps_per_trial = data.tsteps
     T_max = maximum(tsteps_per_trial)
     elbos = Vector{T}(undef, max_iter)
@@ -877,7 +881,15 @@ function _fit_tridiag!(
     equal-length cov-cache fast path); the other workspaces back the
     per-trial fallback / parallel chunks and stay at `ntrials = 1`.
     =#
-    pool_size = Threads.maxthreadid()
+    #=
+    Cap the pool at the trial count. The consumers already bound themselves by
+    `min(ntrials, length(sws_pool))`, so workspaces beyond `ntrials` can never be
+    handed to a task — and each one is `O(T_max · latent_dim²)`, which at
+    `latent_dim = 16`, `T_max = 10⁴` is hundreds of MiB. A single-trial fit on a
+    machine where `maxthreadid() > 1` was allocating (and GC-tracking) a second
+    full workspace it could never use.
+    =#
+    pool_size = max(1, min(Threads.maxthreadid(), ntrials_total))
     sws_pool = Vector{SmoothWorkspace{T}}(undef, pool_size)
     sws_pool[1] = SmoothWorkspace(
         T,
@@ -887,10 +899,19 @@ function _fit_tridiag!(
         ux_dim=ux_dim,
         uy_dim=uy_dim,
         ntrials=ntrials_total,
+        sparse_hessian=false,
+        steady_state_tol=steady_state_tol,
     )
     for i in 2:pool_size
         sws_pool[i] = SmoothWorkspace(
-            T, lds.latent_dim, lds.obs_dim, T_max; ux_dim=ux_dim, uy_dim=uy_dim
+            T,
+            lds.latent_dim,
+            lds.obs_dim,
+            T_max;
+            ux_dim=ux_dim,
+            uy_dim=uy_dim,
+            sparse_hessian=false,
+            steady_state_tol=steady_state_tol,
         )
     end
 
@@ -939,10 +960,13 @@ function smooth!(
     lds::LinearDynamicalSystem{T,S,O},
     tfs::TrialFilterSmooth{T},
     y::AbstractVector{<:AbstractMatrix{T}},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     T_max = maximum(size(yt, 2) for yt in y)
     npool = Threads.maxthreadid()
-    sws_pool = [SmoothWorkspace(T, lds.latent_dim, lds.obs_dim, T_max) for _ in 1:npool]
+    sws_pool = [
+        SmoothWorkspace(T, lds.latent_dim, lds.obs_dim, T_max; sparse_hessian=false) for
+        _ in 1:npool
+    ]
     return smooth!(lds, tfs, y, sws_pool)
 end
 
@@ -959,7 +983,7 @@ entries, which makes ragged multi-trial input free.
 """
 function _filter_cov_pass(
     lds::LinearDynamicalSystem{T,SM,OM}, T_max::Int
-) where {T<:Real,SM<:GaussianStateModel{T},OM<:GaussianObservationModel{T}}
+) where {T<:Real,SM<:AbstractLinearGaussianStateModel{T},OM<:GaussianObservationModel{T}}
     A = lds.state_model.A
     C = lds.obs_model.C
     D = lds.latent_dim
@@ -1009,7 +1033,7 @@ function _filter_ll_trial(
     uy::AbstractMatrix{T},
     S_chol::Vector{Cholesky{T,Matrix{T}}},
     K::Vector{Matrix{T}},
-) where {T<:Real,SM<:GaussianStateModel{T},OM<:GaussianObservationModel{T}}
+) where {T<:Real,SM<:AbstractLinearGaussianStateModel{T},OM<:GaussianObservationModel{T}}
     A = lds.state_model.A
     b = lds.state_model.b
     B = lds.state_model.B
@@ -1088,7 +1112,7 @@ per-observation score that is comparable across configurations.
 """
 function StatsAPI.loglikelihood(
     lds::LinearDynamicalSystem{T,SM,OM}, y::Observations{T}; ux=nothing, uy=nothing
-) where {T<:Real,SM<:GaussianStateModel{T},OM<:GaussianObservationModel{T}}
+) where {T<:Real,SM<:AbstractLinearGaussianStateModel{T},OM<:GaussianObservationModel{T}}
     data = Data(lds, y; ux=ux, uy=uy)
 
     S_chol, K = _filter_cov_pass(lds, maximum(data.tsteps))

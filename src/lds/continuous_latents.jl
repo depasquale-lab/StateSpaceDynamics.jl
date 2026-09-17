@@ -77,7 +77,9 @@ function state_loglikelihood!(
     x::AbstractMatrix{T},
     t::Int,
     ux::Union{Nothing,AbstractMatrix}=nothing,
-) where {T<:Real,T0<:Real,S<:GaussianStateModel{T0},O<:AbstractObservationModel{T0}}
+) where {
+    T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:AbstractObservationModel{T0}
+}
     if t == 1
         @views dxt .= x[:, 1] .- lds.state_model.x0
         _whiten!(cc.P0_PD.chol, dxt)
@@ -132,7 +134,9 @@ function joint_loglikelihood!(
     y::AbstractMatrix{T0},
     ux::Union{Nothing,AbstractMatrix}=nothing,
     uy::Union{Nothing,AbstractMatrix}=nothing,
-) where {T<:Real,T0<:Real,S<:GaussianStateModel{T0},O<:AbstractObservationModel{T0}}
+) where {
+    T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:AbstractObservationModel{T0}
+}
     tsteps = size(y, 2)
     @assert length(ll) == tsteps
 
@@ -191,7 +195,7 @@ function gradient!(
     y::AbstractMatrix{T},
     ux::Union{Nothing,AbstractMatrix}=nothing,
     uy::Union{Nothing,AbstractMatrix}=nothing,
-) where {T<:Real,S<:GaussianStateModel{T},O<:AbstractObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}}
     tsteps = size(x, 2)
 
     cc = ws.consts
@@ -240,7 +244,7 @@ function gradient!(
     y::AbstractMatrix{T},
     ux::Union{Nothing,AbstractMatrix}=nothing,
     uy::Union{Nothing,AbstractMatrix}=nothing,
-) where {T<:Real,S<:GaussianStateModel{T},O<:AbstractObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}}
     grad = view(ws.opt.grad_buf, :, 1:size(x, 2))
     return gradient!(grad, ws, lds, x, y, ux, uy)
 end
@@ -330,7 +334,7 @@ function hessian!(
     x::AbstractMatrix{T},
     y::AbstractMatrix{T},
     uy::Union{Nothing,AbstractMatrix}=nothing,
-) where {T<:Real,S<:GaussianStateModel{T},O<:AbstractObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}}
     tsteps = size(y, 2)
     btd = sws.btd
     cc = sws.consts
@@ -360,7 +364,7 @@ function Q_state!(
     E_zz::AbstractArray{T,3},
     E_zz_prev::AbstractArray{T,3},
     ux::AbstractMatrix{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:AbstractObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}}
     tstep = size(E_z, 2)
     D = lds.latent_dim
     ux_dim = size(ux, 1)
@@ -484,7 +488,7 @@ function Q_state!(
     E_z::AbstractMatrix{T},
     E_zz::AbstractArray{T,3},
     E_zz_prev::AbstractArray{T,3},
-) where {T<:Real,S<:GaussianStateModel{T},O<:AbstractObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}}
     ux = zeros(T, 0, size(E_z, 2))
     return Q_state!(ws, lds, E_z, E_zz, E_zz_prev, ux)
 end
@@ -501,7 +505,7 @@ trials.
 """
 function Q_state!(
     sws::SmoothWorkspace{T}, lds::LinearDynamicalSystem{T,S,O}, suf::SufficientStatistics{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:AbstractObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}}
     D = lds.latent_dim
     A = lds.state_model.A
     b = lds.state_model.b
@@ -559,12 +563,64 @@ function Q_state!(
     return Q_val
 end
 
+"""
+    _state_logprior(lds, suf, sws) -> T
+
+Total log-prior contribution of the *state* model's parameters, evaluated at the
+current parameter values. Added to the ELBO so the displayed objective is the true
+MAP objective (and therefore monotone) whenever priors are set.
+
+Dispatches on the state-model type — each `AbstractLinearGaussianStateModel` subtype
+declares its own prior fields, so this is the single hook a new structured state model
+must implement to participate in the ELBO. Returns `zero(T)` when no priors are set.
+
+`suf` is passed because some priors' normalizations depend on the effective sample size
+(see [`IGPrior`](@ref), whose shape scales with `n`).
+"""
+function _state_logprior(
+    lds::LinearDynamicalSystem{T,S,O}, suf::SufficientStatistics{T}, sws::SmoothWorkspace{T}
+) where {T<:Real,S<:GaussianStateModel{T},O<:AbstractObservationModel{T}}
+    prior_term = zero(T)
+    if lds.state_model.Q_prior !== nothing
+        prior_term += iw_logprior_term(lds.state_model.Q, lds.state_model.Q_prior)
+    end
+    if lds.state_model.P0_prior !== nothing
+        prior_term += iw_logprior_term(lds.state_model.P0, lds.state_model.P0_prior)
+    end
+    # Mean half of the NIW prior on the initial state (see `x0_mean_prior`).
+    if lds.state_model.x0_prior !== nothing
+        prior_term += mn_logprior_term(
+            reshape(lds.state_model.x0, :, 1), lds.state_model.P0, lds.state_model.x0_prior
+        )
+    end
+
+    # MN-prior log-prior contribution for [A b B]. Required for ELBO monotonicity
+    # under MN priors — the M-step's `mn_map` update + the IW posterior scale
+    # modification together maximize the MAP objective, but without this term the
+    # displayed ELBO drops the MN-quadratic piece and can appear non-monotone.
+    if lds.state_model.AB_prior !== nothing
+        D = lds.latent_dim
+        ux_dim = lds.ux_dim
+        W_ab = view(sws.reg.AB, :, 1:(D + 1 + ux_dim))
+        copyto!(view(W_ab, :, 1:D), lds.state_model.A)
+        copyto!(view(W_ab, :, D + 1), lds.state_model.b)
+        if ux_dim > 0
+            copyto!(view(W_ab, :, (D + 2):(D + 1 + ux_dim)), lds.state_model.B)
+        end
+        prior_term += mn_logprior_term(W_ab, lds.state_model.Q, lds.state_model.AB_prior)
+    end
+    return prior_term
+end
+
 function update_initial_state_mean!(
     lds::LinearDynamicalSystem{T,S,O}, suf::SufficientStatistics{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:AbstractObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:AbstractObservationModel{T}}
     lds.fit_bool[1] || return nothing
     x0 = lds.state_model.x0
-    x0_prior = lds.state_model.x0_prior
+    # Via the accessor, not the field: this method is shared with the structured state
+    # models (`Somata.OscillatorStateModel` deliberately does not override it, matching
+    # upstream `osc.py`), and those declare no `x0_prior` field.
+    x0_prior = _x0_prior(lds.state_model)
     # NIW mean update: x0 = (Σγ·x₁ + κ₀ μ₀) / (Σγ + κ₀)
     if x0_prior === nothing
         inv_n = inv(T(suf.init_n))

@@ -8,6 +8,59 @@ evolves from one timestep to the next.
 abstract type AbstractStateModel{T<:Real} end
 
 """
+    AbstractLinearGaussianStateModel{T<:Real} <: AbstractStateModel{T}
+
+Abstract supertype for latent-state models whose dynamics are *linear-Gaussian*:
+
+```math
+x_1           ~ N(x_0, P_0)
+x_{t+1} | x_t ~ N(A x_t + b + B ux_t, Q)
+```
+
+Every subtype exposes the same six dynamics fields — `A`, `Q`, `b`, `x0`, `P0`, `B` —
+so the shared inference machinery (the block-tridiagonal smoother, sufficient-statistic
+aggregation, `Q_state!`, the ELBO, and `fit!`) is written against this supertype and
+works verbatim for all of them. Subtypes differ only in *how the M-step is allowed to
+move those matrices*:
+
+- [`GaussianStateModel`](@ref): `A` and `Q` are unconstrained.
+- [`Somata.OscillatorStateModel`](@ref): `A` is block-diagonal with 2×2 damped-rotation blocks
+    `aᵢ·R(ωᵢ)` and `Q = blockdiag(σ²ᵢ·I₂)`.
+- [`Somata.AutoRegressiveStateModel`](@ref): `A` is block-diagonal with AR companion blocks and
+    `Q` is zero except for one innovation variance per block.
+
+Consequently a constrained model only needs to provide its own
+`update_A_b!`, `update_Q!` and (where the structure demands it)
+`update_initial_state_covariance!` / `update_initial_state_mean!` methods.
+
+!!! note "Positive definiteness"
+    The information-form smoother factorizes `Q` and `P0` via Cholesky, so both must be
+    strictly positive definite. Models whose natural parameterization is rank-deficient
+    (notably `AutoRegressiveStateModel`) keep a small floor on the degenerate directions;
+    see that type's docstring.
+"""
+abstract type AbstractLinearGaussianStateModel{T<:Real} <: AbstractStateModel{T} end
+
+"""
+    state_block_sizes(sm::AbstractLinearGaussianStateModel) -> Union{Nothing,Vector{Int}}
+
+Sizes of the independent diagonal blocks of the state model's `A` and `Q`, or `nothing`
+when the model has no such structure.
+
+This is the hook that lets the smoother skip structurally-zero work. When a model's
+components are dynamically independent — `Somata.OscillatorStateModel` (one 2×2
+damped-rotation block per oscillator) and `Somata.AutoRegressiveStateModel` (one
+companion block per component) — both `A` and `Q` are block-diagonal with these sizes, so
+the off-diagonal precision blocks `∓Q⁻¹A` are too, and can be carried as a
+[`BlockDiagonalMatrix`](@ref) instead of a dense matrix that is mostly zeros.
+
+Returning `nothing` (the default, and what [`GaussianStateModel`](@ref) does) keeps the
+fully dense path. Implementations must guarantee the claimed structure: the smoother
+takes it on trust, and `is_block_diagonal` is the check to use in tests.
+"""
+state_block_sizes(::AbstractLinearGaussianStateModel) = nothing
+
+"""
     AbstractObservationModel{T<:Real}
 
 Abstract supertype for observation (emission) models of a
@@ -95,7 +148,7 @@ where `B·ux_t` is present only when `B` is supplied (i.e., has nonzero columns)
 """
 Base.@kwdef mutable struct GaussianStateModel{
     T<:Real,M<:AbstractMatrix{T},V<:AbstractVector{T}
-} <: AbstractStateModel{T}
+} <: AbstractLinearGaussianStateModel{T}
     A::M
     Q::M
     b::V
@@ -134,6 +187,43 @@ Base.@kwdef mutable struct GaussianObservationModel{
     R_prior::Union{Nothing,IWPrior{T}} = nothing
     CD_prior::Union{Nothing,MNPrior{T,Matrix{T}}} = nothing
 end
+
+#=============================================================================
+Prior accessors for linear-Gaussian state models.
+
+Only `GaussianStateModel` carries the matrix-valued IW/MN priors on `(Q, P0, [A b B])`;
+the structured models parameterize their noise by scalars and use `IGPrior`/`VMPrior`
+instead. Generic code that needs "the IW prior on Q, if any" must go through these
+accessors rather than touching `state_model.Q_prior`, which would throw a `FieldError`
+for a state model that does not declare the field.
+
+Written as dispatch (rather than `hasfield`) so the result is type-stable.
+=============================================================================#
+
+"""
+    _q_prior(state_model)   -> Union{Nothing,IWPrior}
+    _p0_prior(state_model)  -> Union{Nothing,IWPrior}
+    _ab_prior(state_model)  -> Union{Nothing,MNPrior}
+    _x0_prior(state_model)  -> Union{Nothing,MNPrior}
+
+The inverse-Wishart / matrix-normal priors a state model declares, or `nothing` when it
+declares none. The `AbstractLinearGaussianStateModel` fallbacks return `nothing`, which
+is correct for every structured model.
+
+`_x0_prior` matters even for models that constrain `x0` themselves:
+`Somata.OscillatorStateModel` deliberately does *not* override
+`update_initial_state_mean!` (neither does upstream somata's `osc.py`), so the generic
+update runs for it and must not assume the field exists.
+"""
+_q_prior(::AbstractLinearGaussianStateModel) = nothing
+_p0_prior(::AbstractLinearGaussianStateModel) = nothing
+_ab_prior(::AbstractLinearGaussianStateModel) = nothing
+_x0_prior(::AbstractLinearGaussianStateModel) = nothing
+
+_q_prior(sm::GaussianStateModel) = sm.Q_prior
+_p0_prior(sm::GaussianStateModel) = sm.P0_prior
+_ab_prior(sm::GaussianStateModel) = sm.AB_prior
+_x0_prior(sm::GaussianStateModel) = sm.x0_prior
 
 # Convenience constructors (State)
 function GaussianStateModel(

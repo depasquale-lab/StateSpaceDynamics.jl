@@ -1,0 +1,10 @@
+channels = ["conda-forge"]
+
+[deps]
+numpy = ""
+pip = ""
+tqdm = ""
+joblib = ""
+pytorch = ""
+python = "3.12.*"
+scipy = ""

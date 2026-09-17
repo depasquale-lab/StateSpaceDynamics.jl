@@ -68,7 +68,9 @@ function joint_loglikelihood!(
     lognorm_t::AbstractVector{<:Real}=_poisson_lognorm_t(y),
     ux::Union{Nothing,AbstractMatrix}=nothing,
     uy::Union{Nothing,AbstractMatrix}=nothing,
-) where {T<:Real,TM<:Real,S<:GaussianStateModel{TM},O<:PoissonObservationModel{TM}}
+) where {
+    T<:Real,TM<:Real,S<:AbstractLinearGaussianStateModel{TM},O<:PoissonObservationModel{TM}
+}
     tsteps = size(y, 2)
 
     C = plds.obs_model.C
@@ -111,7 +113,9 @@ Per-timestep complete-data log-likelihood of a Poisson LDS for a single trial
 """
 function joint_loglikelihood(
     plds::LinearDynamicalSystem{T,S,O}, x::AbstractMatrix{U}, y::AbstractMatrix{T}
-) where {U<:Real,T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {
+    U<:Real,T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}
+}
     R = promote_type(T, U)
     tsteps = size(y, 2)
 
@@ -132,7 +136,7 @@ function joint_loglikelihood(
     plds::LinearDynamicalSystem{T,S,O},
     x::AbstractVector{<:AbstractMatrix{<:Real}},
     y::AbstractVector{<:AbstractMatrix{T}},
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     ntrials = length(y)
     chunks = collect(partition(1:ntrials, max(1, cld(ntrials, Threads.nthreads()))))
     return tmapreduce(+, chunks) do chunk
@@ -156,7 +160,7 @@ trajectory `x`, or the ELBO returned by `fit!` as a lower bound on `log p(y)`.
 """
 function StatsAPI.loglikelihood(
     plds::LinearDynamicalSystem{T,S,O}, y
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     return error(
         "marginal loglikelihood is not implemented for the Poisson LDS (the marginal " *
         "log p(y) is intractable). Use joint_loglikelihood(plds, x, y) for the " *
@@ -364,7 +368,7 @@ function mstep!(
     tfs::TrialFilterSmooth{T},
     data::Data{T},
     sws_pool::Vector{SmoothWorkspace{T}},
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     sws = sws_pool[1]
     update_initial_state_mean!(plds, suf)
     update_initial_state_covariance!(plds, suf, sws)
@@ -394,7 +398,7 @@ function elbo!(
     tfs::TrialFilterSmooth{T},
     data::Data{T},
     sws_pool::Vector{SmoothWorkspace{T}},
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     y = data.y
     uy = data.uy
     ntrials = length(y)
@@ -425,37 +429,15 @@ function elbo!(
     end
     Q_obs_total = sum(partial)
 
-    prior_term = zero(T)
-    if plds.state_model.Q_prior !== nothing
-        prior_term += iw_logprior_term(plds.state_model.Q, plds.state_model.Q_prior)
-    end
-    if plds.state_model.P0_prior !== nothing
-        prior_term += iw_logprior_term(plds.state_model.P0, plds.state_model.P0_prior)
-    end
-    if plds.state_model.x0_prior !== nothing
-        prior_term += mn_logprior_term(
-            reshape(plds.state_model.x0, :, 1),
-            plds.state_model.P0,
-            plds.state_model.x0_prior,
-        )
-    end
-
     #=
-    MN log-prior trace term on the dynamics [A b B]. The state model is Gaussian
-    with noise Q, so this is the full -½ tr(Q⁻¹ (W-M₀) Λ (W-M₀)') form (identical
-    to the Gaussian path). Required for ELBO monotonicity.
+    State-side priors dispatch on the state-model type, exactly as in the Gaussian
+    path — an unconstrained `GaussianStateModel` contributes IW terms on (Q, P0), an
+    MN term on x0 and the full -½ tr(Q⁻¹ (W-M₀) Λ (W-M₀)') term on [A b B], while the
+    structured `Somata` models contribute VM/IG terms on their own scalar parameters.
+    Reading `state_model.Q_prior` directly here would throw a `FieldError` for any
+    state model that does not declare that field.
     =#
-    if plds.state_model.AB_prior !== nothing
-        D = plds.latent_dim
-        ux_dim = plds.ux_dim
-        W_ab = Matrix{T}(undef, D, D + 1 + ux_dim)
-        @views W_ab[:, 1:D] .= plds.state_model.A
-        @views W_ab[:, D + 1] .= plds.state_model.b
-        if ux_dim > 0
-            @views W_ab[:, (D + 2):(D + 1 + ux_dim)] .= plds.state_model.B
-        end
-        prior_term += mn_logprior_term(W_ab, plds.state_model.Q, plds.state_model.AB_prior)
-    end
+    prior_term = _state_logprior(plds, suf, sws_pool[1])
 
     #=
     MN log-prior on [C d D]. Λ-only and Λ-logdet constants are absorbed into the
@@ -501,7 +483,7 @@ function smooth!(
     uy::AbstractMatrix{T};
     max_iter::Int=20,
     tol::T=T(1e-6),
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     tsteps, D = size(y, 2), lds.latent_dim
     n_active = D * tsteps
     btd = sws.btd
@@ -599,7 +581,7 @@ function smooth!(
     sws::SmoothWorkspace{T};
     max_iter::Int=20,
     tol::T=T(1e-6),
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     ux = zeros(T, 0, size(y, 2))
     uy = zeros(T, 0, size(y, 2))
     return smooth!(lds, fs, y, sws, ux, uy; max_iter=max_iter, tol=tol)
@@ -620,7 +602,7 @@ function smooth!(
     sws_pool::Vector{SmoothWorkspace{T}};
     max_iter::Int=20,
     tol::T=T(1e-6),
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     y = data.y
     ux = data.ux
     uy = data.uy
@@ -665,7 +647,7 @@ function smooth!(
     sws_pool::Vector{SmoothWorkspace{T}};
     max_iter::Int=20,
     tol::T=T(1e-6),
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     return smooth!(lds, tfs, Data(lds, y), sws_pool; max_iter=max_iter, tol=tol)
 end
 
@@ -680,7 +662,7 @@ function smooth!(
     y::AbstractVector{<:AbstractMatrix{T}};
     max_iter::Int=20,
     tol::T=T(1e-6),
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     T_max = maximum(size(yt, 2) for yt in y)
     npool = Threads.maxthreadid()
     sws_pool = [
@@ -706,7 +688,7 @@ function estep!(
     sws_pool::Vector{SmoothWorkspace{T}};
     max_iter::Int=20,
     tol::T=T(1e-6),
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
 
     # smooth each trial
     smooth!(lds, tfs, data, sws_pool; max_iter=max_iter, tol=tol)
@@ -745,7 +727,7 @@ function elbo(
     uy=nothing,
     newton_max_iter::Int=20,
     newton_tol::Float64=1e-6,
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     data = Data(plds, y; ux=ux, uy=uy)
     tfs = initialize_FilterSmooth(plds, data.tsteps)::TrialFilterSmooth{T}
     npool = min(Threads.maxthreadid(), length(data.y))
@@ -788,7 +770,7 @@ For multi-trial `y`: `Vector`s of the above, one entry per trial.
 """
 function smooth(
     plds::LinearDynamicalSystem{T,S,O}, y::Observations{T}; ux=nothing, uy=nothing
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     data = Data(plds, y; ux=ux, uy=uy)
     tfs = initialize_FilterSmooth(plds, data.tsteps)::TrialFilterSmooth{T}
     # Cap the pool at the trial count — workspaces beyond ntrials are never
@@ -844,7 +826,7 @@ function fit!(
     progress=true,
     newton_max_iter::Int=20,
     newton_tol::Float64=1e-6,
-) where {T<:Real,S<:GaussianStateModel{T},O<:PoissonObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:PoissonObservationModel{T}}
     data = Data(plds, y; ux=ux, uy=uy)
     T_max = maximum(data.tsteps)
 

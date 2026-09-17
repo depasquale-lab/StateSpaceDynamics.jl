@@ -16,6 +16,8 @@
 
 StateSpaceDynamics.jl is a fast, self-contained Julia package for linear dynamical systems (LDS) and related latent state-space models. It covers Gaussian and Poisson LDS, Switching LDS (SLDS), and Probabilistic PCA, taking inspiration from [ssm](https://github.com/lindermanlab/ssm) (Linderman Lab) and [Dynamax](https://probml.github.io/dynamax/). It leverages Julia's speed and expressiveness to give researchers and data scientists a powerful, efficient toolkit for latent state-space modeling.
 
+An opt-in [`Somata`](#oscillator-and-autoregressive-models-somata) submodule adds *structured* state models — banks of Matsuda oscillators and autoregressive processes, along with the Decomposed Oscillator Search — ported from [somata](https://github.com/mh105/somata) (Purdon lab).
+
 This package is geared towards applications in neuroscience, so the models incorporate a certain neuroscience flavor (e.g., many of our models are trialized, as is common in experimental paradigms). However, the models are general enough to be used in other fields such as finance, robotics, and many other domains involving sequential data analysis.
 
 We are continuously working to expand our model offerings. If you have suggestions for additional models or features, please open an issue on our GitHub repository.
@@ -92,6 +94,56 @@ This procedure begins by maximizing the joint log-probability of the latent stat
 
 This approximation allows us to perform tractable, efficient inference in otherwise intractable models while still capturing uncertainty about the latent states. In the case of Gaussian observations and latents, this is equivalent to the canonical RTS smoothing algorithm.
 
+## Oscillator and autoregressive models (`Somata`)
+
+The `Somata` submodule adds two **structured** Gaussian state models, ported from [somata](https://github.com/mh105/somata), the Python state-space toolbox from the Purdon lab:
+
+- `OscillatorStateModel` — a bank of independent Matsuda oscillators, each contributing a damped rotation `aᵢ · R(ωᵢ)` to `A` and an isotropic `σ²ᵢ · I₂` to `Q`.
+- `AutoRegressiveStateModel` — univariate AR(p) processes in companion form.
+
+Both subtype `AbstractLinearGaussianStateModel`, so they reuse the package's block-tridiagonal smoother, sufficient statistics, ELBO and `fit!` unchanged. What they add is a **constrained M-step**: closed-form updates that keep `A` and `Q` inside the model's structural family rather than letting EM move them freely. A fitted oscillator bank is therefore still an oscillator bank, with damping factors, frequencies and per-component noise variances you can read off and interpret directly.
+
+Also included is **Decomposed Oscillator Search** (`dosc`), which chooses the number of oscillators for you: it proposes candidates from the eigenmodes of a high-order autoregressive fit, fits banks of increasing size by EM, and selects a size from the knee of the log-likelihood curve (or by eBIC). `diagnose_residuals` then tests whether the selected bank left structure behind in the one-step prediction residuals.
+
+The submodule is opt-in: `using StateSpaceDynamics` exports only the name `Somata`, so names like `ncomps` and `theoretical_spectrum` stay out of the namespace of users who never touch these models.
+
+```julia
+using StateSpaceDynamics
+using StateSpaceDynamics.Somata   # opt-in; or reach the names qualified, as `Somata.dosc`
+using StableRNGs
+
+fs = 100.0  # sampling rate, Hz
+
+# simulate three Matsuda oscillators (2, 10 and 22 Hz) observed in white noise
+osc = OscillatorStateModel(;
+    a=[0.98, 0.99, 0.96], freq=[2.0, 10.0, 22.0], σ²=[1.0, 3.0, 0.5], fs=fs
+)
+lds_true = LinearDynamicalSystem(osc; R=1.5)
+_, y = rand(StableRNG(1), lds_true, [3000])
+
+# Decomposed Oscillator Search: how many oscillators, and at what frequencies?
+dom = dosc(y[1]; fs=fs, osc_range=7)
+ncomps(dom)                                              # 3 oscillators selected
+oscillator_frequencies(selected_model(dom).state_model)  # [2.09, 9.99, 22.15] Hz
+
+diagnose_residuals(dom).ljung_box                        # residual whiteness test
+```
+
+Or, when the number of components is already known, fit a bank of that size directly and let the constrained EM keep it structured:
+
+```julia
+osc_init = OscillatorStateModel(;
+    a=[0.9, 0.9, 0.9], freq=[3.0, 11.0, 20.0], σ²=[1.0, 1.0, 1.0], fs=fs
+)
+lds = LinearDynamicalSystem(osc_init; R=1.0)
+elbos = fit!(lds, y[1]; max_iter=100)
+
+oscillator_frequencies(lds.state_model)   # [2.09, 9.99, 22.17] Hz
+lds.state_model.a                         # [0.982, 0.990, 0.950]
+```
+
+These models are benchmarked directly against the Python package they were ported from, at a median **9.0× speedup** over 30 EM configurations (the gap is widest at small latent dimension and narrows toward the BLAS floor as the state grows). See [`benchmark/somata/README.md`](benchmark/somata/README.md) for the methodology, the full results, and the handful of documented numerical differences between the two implementations.
+
 ## Community Guidelines
 
 - Maintain professional, respectful discourse
@@ -110,6 +162,10 @@ Help us maintain a welcoming environment for researchers and developers.
   - [x] Switching Linear Dynamical Systems (SLDS)
   - [ ] Recurrent Switching Linear Dynamical Systems (rSLDS)
 - [x] Probabilistic PCA (PPCA)
+- [x] Structured state models (`Somata` submodule)
+  - [x] Matsuda oscillator banks (`OscillatorStateModel`)
+  - [x] Autoregressive processes in companion form (`AutoRegressiveStateModel`)
+  - [x] Decomposed Oscillator Search (`dosc`)
 
 ## Related Packages
 
@@ -122,6 +178,8 @@ Help us maintain a welcoming environment for researchers and developers.
 - [dynamax](https://github.com/probml/dynamax): A python package built on JAX for state space modelling (supersedes ssm).
 
 - [StateSpaceAnalysis.jl](https://github.com/harrisonritz/StateSpaceAnalysis.jl): A highly performant Julia package for fitting Gaussian LDS models. Currently being absorbed into this package.
+
+- [somata](https://github.com/mh105/somata): A python package for state-space oscillator modeling of neural time series, from the Purdon lab. The source of our `Somata` submodule.
 
 ## Contributing
 
@@ -189,3 +247,5 @@ This project follows the [all-contributors](https://github.com/all-contributors/
 4. Paninski, L. et al. (2010). A new look at state-space models for neural data. Journal of computational neuroscience, 29(1-2), 107-126.
 
 5. Macke, J. H. et al. (2011). Empirical models of spiking in neural populations. Advances in neural information processing systems, 24, 1350-1358.
+
+6. Matsuda, T., Komaki, F. (2017). Time series decomposition into oscillation components and phase estimation. Neural Computation, 29(2), 332-367. [doi:10.1162/NECO_a_00916](https://doi.org/10.1162/NECO_a_00916)

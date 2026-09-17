@@ -25,7 +25,7 @@ function Q_obs!(
     E_zz::AbstractArray{T,3},
     y::AbstractMatrix{T},
     uy::AbstractMatrix{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     obs_dim = lds.obs_dim
     tsteps = size(y, 2)
     C = lds.obs_model.C
@@ -82,7 +82,7 @@ function Q_obs!(
     E_z::AbstractMatrix{T},
     E_zz::AbstractArray{T,3},
     y::AbstractMatrix{T},
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     uy = zeros(T, 0, size(y, 2))
     return Q_obs!(ws, lds, E_z, E_zz, y, uy)
 end
@@ -96,7 +96,7 @@ per-timestep loop of the legacy `Q_obs!(sws, lds, E_z, E_zz, y, uy)`.
 """
 function Q_obs!(
     sws::SmoothWorkspace{T}, lds::LinearDynamicalSystem{T,S,O}, suf::SufficientStatistics{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     D = lds.latent_dim
     p = lds.obs_dim
     uy_dim = lds.uy_dim
@@ -135,7 +135,7 @@ end
 
 function update_C_d!(
     lds::LinearDynamicalSystem{T,S,O}, suf::SufficientStatistics{T}, sws::SmoothWorkspace{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     lds.fit_bool[5] || return nothing
     D = lds.latent_dim
     uy_dim = lds.uy_dim
@@ -165,7 +165,7 @@ end
 
 function update_R!(
     lds::LinearDynamicalSystem{T,S,O}, suf::SufficientStatistics{T}, sws::SmoothWorkspace{T}
-) where {T<:Real,S<:GaussianStateModel{T},O<:GaussianObservationModel{T}}
+) where {T<:Real,S<:AbstractLinearGaussianStateModel{T},O<:GaussianObservationModel{T}}
     lds.fit_bool[6] || return nothing
     p = lds.obs_dim
     D = lds.latent_dim
@@ -241,7 +241,9 @@ function observation_loglikelihood!(
     y::AbstractMatrix{T0},
     t::Int,
     uy::Union{Nothing,AbstractMatrix}=nothing,
-) where {T<:Real,T0<:Real,S<:GaussianStateModel{T0},O<:GaussianObservationModel{T0}}
+) where {
+    T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:GaussianObservationModel{T0}
+}
     C = lds.obs_model.C
     d = lds.obs_model.d
 
@@ -269,7 +271,9 @@ function observation_gradient!(
     y::AbstractMatrix{T0},
     t::Int,
     uy::Union{Nothing,AbstractMatrix}=nothing,
-) where {T<:Real,T0<:Real,S<:GaussianStateModel{T0},O<:GaussianObservationModel{T0}}
+) where {
+    T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:GaussianObservationModel{T0}
+}
     @views mul!(buf, lds.obs_model.C, x[:, t])
     if uy !== nothing
         @views mul!(buf, lds.obs_model.D, uy[:, t], one(T), one(T))
@@ -297,7 +301,9 @@ function observation_hessian!(
     t::Int,
     α::T=one(T),
     ::Union{Nothing,AbstractMatrix}=nothing,
-) where {T<:Real,T0<:Real,S<:GaussianStateModel{T0},O<:GaussianObservationModel{T0}}
+) where {
+    T<:Real,T0<:Real,S<:AbstractLinearGaussianStateModel{T0},O<:GaussianObservationModel{T0}
+}
     @. out += α * cc.yt_given_xt
     return out
 end

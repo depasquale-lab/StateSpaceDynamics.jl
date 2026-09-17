@@ -6,7 +6,12 @@ All benchmarking lives under this directory. There are three distinct pieces:
 |------|---------|------|
 | `benchmarks.jl` + `Project.toml` | **Regression tracking** — the `SUITE` run by [AirspeedVelocity.jl](https://github.com/MilesCranmer/AirspeedVelocity.jl) to compare a PR against its base branch. | lightweight (BenchmarkTools, StableRNGs) |
 | `comparison/` | **Cross-library comparison** — benchmarks StateSpaceDynamics against Python libraries (pykalman, Dynamax). | heavy (PythonCall/CondaPkg, Plots, CSV) |
+| `somata/` | **SOMATA port comparison** — benchmarks `StateSpaceDynamics.Somata` against [somata](https://github.com/mh105/somata), the Python package it was ported from. | own env (PythonCall/CondaPkg, Plots, CSV) |
 | `profiling/` | **Ad-hoc profiling** scripts for chasing allocations / hot loops during development. | uses `comparison/`'s env |
+
+`somata/` keeps its own environment rather than joining `comparison/`: that one pins
+`jax <= 0.5.0` for Dynamax, which somata's dependencies have no reason to resolve
+against.
 
 ## Regression tracking (AirspeedVelocity)
 
@@ -44,6 +49,24 @@ julia --project=benchmark/comparison benchmark/comparison/plotting.jl        # -
 ```
 
 Curated comparison artifacts live in `comparison/results/`.
+
+## SOMATA port comparison (somata)
+
+The `somata/` harness fits the same oscillator and AR(p) models in
+`StateSpaceDynamics.Somata` and in the reference Python package, from identical starting
+parameters on identical data, for a fixed EM iteration count. It also writes a parity
+table comparing the two fits, since a speed comparison between libraries that disagree
+on the answer is not worth much. Needs a `somata` checkout at `../somata` (or
+`SOMATA_PATH`).
+
+```bash
+julia --project=benchmark/somata benchmark/somata/setup.jl          # once
+julia --project=benchmark/somata benchmark/somata/run_benchmark.jl  # -> results/*.csv
+julia --project=benchmark/somata benchmark/somata/plotting.jl       # -> results/*.svg/png
+```
+
+See [`somata/README.md`](somata/README.md) for what is held equal between the two and the
+known implementation differences.
 
 ## Profiling
 

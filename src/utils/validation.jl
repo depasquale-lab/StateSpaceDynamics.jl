@@ -112,7 +112,7 @@ function Base.showerror(io::IO, e::NumericalStabilityError)
 end
 
 """
-    _validate_state_model(state_model::GaussianStateModel{T}, latent_dim::Int) where T
+    _validate_state_model(state_model::AbstractLinearGaussianStateModel{T}, latent_dim::Int) where T
 
 Validate GaussianStateModel parameters. Throws exceptions on validation failure.
 
@@ -122,7 +122,7 @@ Validate GaussianStateModel parameters. Throws exceptions on validation failure.
 - `NotPositiveDefiniteError`: If covariance matrices aren't positive definite
 """
 function _validate_state_model(
-    state_model::GaussianStateModel{T}, latent_dim::Int
+    state_model::AbstractLinearGaussianStateModel{T}, latent_dim::Int
 ) where {T}
     # Check A matrix
     if size(state_model.A) != (latent_dim, latent_dim)
