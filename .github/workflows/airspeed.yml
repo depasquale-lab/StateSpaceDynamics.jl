@@ -1,8 +1,8 @@
 name: Benchmark PR (AirspeedVelocity)
 
 # On PRs into main or dev: benchmark the PR head against its base in the same environment
-# and post a comparison table as a PR comment. Uses `pull_request_target` so the
-# comment can be posted; the AirspeedVelocity action freezes the benchmark script
+# and post a comparison table as a PR comment. On PRs from forks, `airspeed_comment.yml`
+# posts the comment; the AirspeedVelocity action freezes the benchmark script
 # at the base revision, so PR code cannot rewrite what is measured.
 #
 # Manual runs (workflow_dispatch): there is no PR to derive revisions from or to
@@ -10,7 +10,7 @@ name: Benchmark PR (AirspeedVelocity)
 # job summary instead of a PR comment.
 
 on:
-  pull_request_target:
+  pull_request:
     branches:
       - main
       - dev
