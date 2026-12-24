@@ -1,0 +1,16 @@
+name: Benchmark comment (AirspeedVelocity)
+
+on:
+  workflow_run:
+    workflows: ["Benchmark PR (AirspeedVelocity)"]  # must match the name: in airspeed.yml
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+
+jobs:
+  comment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: MilesCranmer/AirspeedVelocity.jl/comment@action-v1

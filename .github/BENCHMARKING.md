@@ -21,7 +21,7 @@ Benchmarking has two distinct jobs, which live side by side under `benchmark/`:
 ## CI workflow
 
 [`.github/workflows/airspeed.yml`](workflows/airspeed.yml) runs on every PR
-(`pull_request_target`), benchmarks the PR head and its base in the same
+(`pull_request`), benchmarks the PR head and its base in the same
 environment via the `MilesCranmer/AirspeedVelocity.jl@action-v1` action, and posts
 a comparison table as a PR comment. The action freezes the benchmark script at the
 base revision, so PR code cannot rewrite what is measured.
